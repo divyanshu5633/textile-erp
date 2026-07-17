@@ -1,0 +1,108 @@
+import React from 'react';
+import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
+import { 
+  LayoutDashboard, 
+  BookOpen, 
+  Users, 
+  Package, 
+  ShoppingCart, 
+  TrendingUp, 
+  LogOut, 
+  Shield,
+  Layers 
+} from 'lucide-react';
+
+export const Layout = () => {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+
+  const handleLogout = () => {
+    logout();
+    navigate('/login');
+  };
+
+  return (
+    <div className="app-layout">
+      <aside className="sidebar">
+        <div className="sidebar-brand">
+          <div className="brand-icon">T</div>
+          <div>
+            <div className="brand-text">Textile ERP</div>
+            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Phase 2: Ledger Core</div>
+          </div>
+        </div>
+
+        <div className="nav-section-title">Navigation</div>
+        <NavLink to="/dashboard" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <LayoutDashboard size={18} />
+          <span>Dashboard</span>
+        </NavLink>
+
+        <div className="nav-section-title">Masters</div>
+        <NavLink to="/parties" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <Users size={18} />
+          <span>Party Master</span>
+        </NavLink>
+        <NavLink to="/accounts" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <BookOpen size={18} />
+          <span>Accounts Master</span>
+        </NavLink>
+        <NavLink to="/items" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <Package size={18} />
+          <span>Item Master</span>
+        </NavLink>
+        <NavLink to="/item-groups" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <Layers size={18} />
+          <span>Item Group Master</span>
+        </NavLink>
+
+        <div className="nav-section-title">Transactions</div>
+        <NavLink to="/transactions/purchase" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <ShoppingCart size={18} />
+          <span>Credit Purchase</span>
+        </NavLink>
+        <NavLink to="/transactions/sale" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <TrendingUp size={18} />
+          <span>Credit Sale</span>
+        </NavLink>
+
+        <div style={{ marginTop: 'auto', paddingTop: '1rem', borderTop: '1px solid var(--border-color)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.5rem', marginBottom: '0.5rem' }}>
+            <Shield size={18} style={{ color: 'var(--accent-primary)' }} />
+            <div>
+              <div style={{ fontSize: '0.85rem', fontWeight: 600 }}>{user?.name}</div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'capitalize' }}>
+                Role: {user?.role}
+              </div>
+            </div>
+          </div>
+          <button 
+            onClick={handleLogout} 
+            className="btn btn-secondary btn-sm" 
+            style={{ width: '100%', justifyContent: 'flex-start' }}
+            id="logout-btn"
+          >
+            <LogOut size={16} />
+            <span>Sign Out</span>
+          </button>
+        </div>
+      </aside>
+
+      <main className="main-content">
+        <header className="header">
+          <div style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
+            Single Ledger Engine • Live Synced Database
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+            <span className="badge badge-success">Postgres Connected</span>
+          </div>
+        </header>
+
+        <div className="page-container">
+          <Outlet />
+        </div>
+      </main>
+    </div>
+  );
+};

@@ -1,20 +1,53 @@
 /**
- * index.js — Express server entry point (Phase 1 skeleton)
+ * index.js — Express server (Phase 2)
  *
- * Phase 1 only exposes a health-check endpoint.
- * API routes will be added in Phase 2 (masters + transaction screens).
+ * Mounts all route modules:
+ *   /api/auth          — login, me
+ *   /api/accounts      — account master
+ *   /api/account-groups — group list
+ *   /api/items         — item master
+ *   /api/item-groups   — item group list
+ *   /api/transactions  — purchase + sale + list
  */
 
 "use strict";
 
 require("dotenv").config();
-const express = require("express");
-const pool    = require("./db");
+const express    = require("express");
+const cors       = require("cors");
+const pool       = require("./db");
+
+// Route modules
+const authRoutes         = require("./routes/auth");
+const accountRoutes      = require("./routes/accounts");
+const itemRoutes         = require("./routes/items");
+const transactionRoutes  = require("./routes/transactions");
 
 const app  = express();
 const PORT = process.env.PORT || 3000;
 
+// ── Global middleware ─────────────────────────────────────────────────────────
+app.use(cors({
+  origin: (origin, callback) => {
+    // Allow any localhost port in development
+    if (!origin || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+      return callback(null, true);
+    }
+    return callback(null, true);
+  },
+  credentials: true,
+}));
 app.use(express.json());
+
+// ── Routes ────────────────────────────────────────────────────────────────────
+app.use("/api/auth",         authRoutes);
+app.use("/api/accounts",     accountRoutes);
+app.use("/api/items",        itemRoutes);
+app.use("/api/transactions", transactionRoutes);
+
+// Top-level aliases for groups
+app.use("/api/account-groups", (req, res, next) => { req.url = "/account-groups" + (req.url === "/" ? "" : req.url); accountRoutes(req, res, next); });
+app.use("/api/item-groups",    (req, res, next) => { req.url = "/item-groups"    + (req.url === "/" ? "" : req.url); itemRoutes(req, res, next); });
 
 // ── Health check ──────────────────────────────────────────────────────────────
 app.get("/health", async (_req, res) => {
@@ -26,14 +59,21 @@ app.get("/health", async (_req, res) => {
   }
 });
 
-// ── Default 404 ───────────────────────────────────────────────────────────────
+// ── 404 ───────────────────────────────────────────────────────────────────────
 app.use((_req, res) => {
-  res.status(404).json({ error: "Route not found" });
+  res.status(404).json({ error: "Route not found." });
+});
+
+// ── Global error handler ──────────────────────────────────────────────────────
+// eslint-disable-next-line no-unused-vars
+app.use((err, _req, res, _next) => {
+  console.error("[ERROR]", err.message);
+  res.status(500).json({ error: "Internal server error.", detail: err.message });
 });
 
 app.listen(PORT, () => {
-  console.log(`[server] Textile ERP backend running on http://localhost:${PORT}`);
-  console.log(`[server] Health: GET http://localhost:${PORT}/health`);
+  console.log(`[server] Textile ERP backend  →  http://localhost:${PORT}`);
+  console.log(`[server] Health check         →  GET /health`);
 });
 
 module.exports = app;

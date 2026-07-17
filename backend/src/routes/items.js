@@ -1,0 +1,145 @@
+/**
+ * routes/items.js
+ *
+ * GET  /api/items           — list (supports ?search=, ?group_id=)
+ * POST /api/items           — create
+ * GET  /api/items/:id       — get single
+ * PUT  /api/items/:id       — update
+ *
+ * GET  /api/item-groups     — list all item groups (for the dropdown)
+ * POST /api/item-groups     — create item group
+ */
+
+"use strict";
+
+const express       = require("express");
+const pool          = require("../db");
+const { requireAuth } = require("../auth");
+
+const router = express.Router();
+
+// ── GET /api/item-groups ──────────────────────────────────────────────────────
+router.get("/item-groups", requireAuth(), async (req, res, next) => {
+  try {
+    const { rows } = await pool.query(
+      "SELECT id, name FROM item_groups ORDER BY name"
+    );
+    res.json(rows);
+  } catch (err) { next(err); }
+});
+
+// ── POST /api/item-groups ─────────────────────────────────────────────────────
+router.post("/item-groups", requireAuth("admin", "office"), async (req, res, next) => {
+  try {
+    const { name } = req.body;
+    if (!name) return res.status(400).json({ error: "name is required." });
+    const { rows } = await pool.query(
+      "INSERT INTO item_groups (name) VALUES ($1) RETURNING *",
+      [name.trim()]
+    );
+    res.status(201).json(rows[0]);
+  } catch (err) { next(err); }
+});
+
+// ── GET /api/items ────────────────────────────────────────────────────────────
+router.get("/", requireAuth(), async (req, res, next) => {
+  try {
+    const { search = "", group_id, limit = 50, offset = 0 } = req.query;
+
+    const conditions = ["1=1"];
+    const params     = [];
+
+    if (search) {
+      params.push(`%${search}%`);
+      conditions.push(`i.name ILIKE $${params.length}`);
+    }
+    if (group_id) {
+      params.push(Number(group_id));
+      conditions.push(`i.group_id = $${params.length}`);
+    }
+
+    params.push(Number(limit), Number(offset));
+
+    const { rows } = await pool.query(
+      `SELECT i.id, i.name, i.group_id, ig.name AS group_name,
+              i.unit, i.hsn_code, i.opening_stock, i.opening_stock_value, i.is_active
+       FROM   items i
+       JOIN   item_groups ig ON ig.id = i.group_id
+       WHERE  ${conditions.join(" AND ")}
+       ORDER  BY i.name
+       LIMIT  $${params.length - 1} OFFSET $${params.length}`,
+      params
+    );
+
+    res.json(rows);
+  } catch (err) { next(err); }
+});
+
+// ── GET /api/items/:id ────────────────────────────────────────────────────────
+router.get("/:id", requireAuth(), async (req, res, next) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT i.*, ig.name AS group_name
+       FROM   items i
+       JOIN   item_groups ig ON ig.id = i.group_id
+       WHERE  i.id = $1`,
+      [req.params.id]
+    );
+    if (!rows.length) return res.status(404).json({ error: "Item not found." });
+    res.json(rows[0]);
+  } catch (err) { next(err); }
+});
+
+// ── POST /api/items ───────────────────────────────────────────────────────────
+router.post("/", requireAuth("admin", "office"), async (req, res, next) => {
+  try {
+    const {
+      name, group_id, unit = "Mtrs", hsn_code,
+      opening_stock = 0, opening_stock_value = 0,
+    } = req.body;
+
+    if (!name || !group_id) {
+      return res.status(400).json({ error: "name and group_id are required." });
+    }
+
+    const { rows } = await pool.query(
+      `INSERT INTO items (name, group_id, unit, hsn_code, opening_stock, opening_stock_value)
+       VALUES ($1,$2,$3,$4,$5,$6)
+       RETURNING *`,
+      [name.trim(), group_id, unit, hsn_code || null, opening_stock, opening_stock_value]
+    );
+
+    res.status(201).json(rows[0]);
+  } catch (err) {
+    if (err.code === "23505") {
+      return res.status(409).json({ error: "An item with this name already exists." });
+    }
+    next(err);
+  }
+});
+
+// ── PUT /api/items/:id ────────────────────────────────────────────────────────
+router.put("/:id", requireAuth("admin", "office"), async (req, res, next) => {
+  try {
+    const { name, group_id, unit, hsn_code, opening_stock, opening_stock_value, is_active } = req.body;
+
+    const { rows } = await pool.query(
+      `UPDATE items SET
+         name                = COALESCE($1, name),
+         group_id            = COALESCE($2, group_id),
+         unit                = COALESCE($3, unit),
+         hsn_code            = COALESCE($4, hsn_code),
+         opening_stock       = COALESCE($5, opening_stock),
+         opening_stock_value = COALESCE($6, opening_stock_value),
+         is_active           = COALESCE($7, is_active)
+       WHERE id = $8
+       RETURNING *`,
+      [name?.trim(), group_id, unit, hsn_code, opening_stock, opening_stock_value, is_active, req.params.id]
+    );
+
+    if (!rows.length) return res.status(404).json({ error: "Item not found." });
+    res.json(rows[0]);
+  } catch (err) { next(err); }
+});
+
+module.exports = router;

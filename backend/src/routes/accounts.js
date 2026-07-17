@@ -1,0 +1,210 @@
+/**
+ * routes/accounts.js
+ *
+ * GET  /api/accounts           — list (supports ?search=, ?is_party=true/false, ?group_id=)
+ * POST /api/accounts           — create
+ * GET  /api/accounts/:id       — get single
+ * PUT  /api/accounts/:id       — update
+ *
+ * GET  /api/account-groups     — list all groups (for the group dropdown)
+ */
+
+"use strict";
+
+const express       = require("express");
+const pool          = require("../db");
+const { requireAuth } = require("../auth");
+
+const router = express.Router();
+
+// ── GET /api/account-groups ───────────────────────────────────────────────────
+router.get("/account-groups", requireAuth(), async (req, res, next) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT id, name, main_group, parent_group_id
+       FROM   account_groups
+       ORDER  BY main_group, name`
+    );
+    res.json(rows);
+  } catch (err) { next(err); }
+});
+
+// ── GET /api/accounts ─────────────────────────────────────────────────────────
+router.get("/", requireAuth(), async (req, res, next) => {
+  try {
+    const { search = "", is_party, group_id, limit = 50, offset = 0 } = req.query;
+
+    const conditions = ["1=1"];
+    const params     = [];
+
+    if (search) {
+      params.push(`%${search}%`);
+      conditions.push(`a.name ILIKE $${params.length}`);
+    }
+    if (is_party !== undefined) {
+      params.push(is_party === "true");
+      conditions.push(`a.is_party = $${params.length}`);
+    }
+    if (group_id) {
+      params.push(Number(group_id));
+      conditions.push(`a.group_id = $${params.length}`);
+    }
+
+    params.push(Number(limit), Number(offset));
+
+    const { rows } = await pool.query(
+      `SELECT a.id, a.name, a.group_id, ag.name AS group_name, ag.main_group,
+              a.opening_balance, a.opening_balance_type,
+              a.is_party, a.gst_number, a.credit_limit,
+              a.address, a.phone, a.is_active
+       FROM   accounts a
+       JOIN   account_groups ag ON ag.id = a.group_id
+       WHERE  ${conditions.join(" AND ")}
+       ORDER  BY a.name
+       LIMIT  $${params.length - 1} OFFSET $${params.length}`,
+      params
+    );
+
+    res.json(rows);
+  } catch (err) { next(err); }
+});
+
+// ── GET /api/accounts/:id/ledger ─────────────────────────────────────────────
+router.get("/:id/ledger", requireAuth(), async (req, res, next) => {
+  try {
+    const { getAccountBalance } = require("../ledger");
+    const accountId = req.params.id;
+    const { as_of_date } = req.query;
+
+    const summary = await getAccountBalance(pool, accountId, as_of_date);
+
+    const { rows: lines } = await pool.query(
+      `SELECT jl.id, jl.debit_amount::float, jl.credit_amount::float,
+              je.id AS journal_entry_id, je.entry_date, je.voucher_type, je.voucher_no, je.narration
+       FROM   journal_lines jl
+       JOIN   journal_entries je ON je.id = jl.journal_entry_id
+       WHERE  jl.account_id = $1
+       ORDER  BY je.entry_date ASC, je.id ASC, jl.id ASC`,
+      [accountId]
+    );
+
+    const accRes = await pool.query(
+      "SELECT opening_balance::float, opening_balance_type FROM accounts WHERE id = $1",
+      [accountId]
+    );
+
+    const openingBalance = accRes.rows[0]?.opening_balance || 0;
+    const openingType = accRes.rows[0]?.opening_balance_type || 'Dr';
+
+    let runningSigned = openingType === 'Dr' ? openingBalance : -openingBalance;
+
+    const linesWithBalance = lines.map(line => {
+      runningSigned += (line.debit_amount - line.credit_amount);
+      const runningSide = runningSigned >= 0 ? 'Dr' : 'Cr';
+      const runningAmount = Math.round(Math.abs(runningSigned) * 10000) / 10000;
+      return {
+        ...line,
+        running_balance: runningAmount,
+        running_side: runningSide,
+      };
+    });
+
+    res.json({
+      summary,
+      opening_balance: openingBalance,
+      opening_balance_type: openingType,
+      lines: linesWithBalance,
+    });
+  } catch (err) { next(err); }
+});
+
+// ── GET /api/accounts/:id ─────────────────────────────────────────────────────
+router.get("/:id", requireAuth(), async (req, res, next) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT a.*, ag.name AS group_name, ag.main_group
+       FROM   accounts a
+       JOIN   account_groups ag ON ag.id = a.group_id
+       WHERE  a.id = $1`,
+      [req.params.id]
+    );
+    if (!rows.length) return res.status(404).json({ error: "Account not found." });
+    res.json(rows[0]);
+  } catch (err) { next(err); }
+});
+
+// ── POST /api/accounts ────────────────────────────────────────────────────────
+router.post("/", requireAuth("admin", "office", "billing"), async (req, res, next) => {
+  try {
+    const {
+      name, group_id, opening_balance = 0, opening_balance_type = "Dr",
+      is_party = false, gst_number, credit_limit, address, phone,
+    } = req.body;
+
+    if (!name || !group_id) {
+      return res.status(400).json({ error: "name and group_id are required." });
+    }
+
+    const { rows } = await pool.query(
+      `INSERT INTO accounts
+         (name, group_id, opening_balance, opening_balance_type,
+          is_party, gst_number, credit_limit, address, phone)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+       RETURNING *`,
+      [
+        name.trim(), group_id, opening_balance, opening_balance_type,
+        Boolean(is_party), gst_number || null, credit_limit || null,
+        address || null, phone || null,
+      ]
+    );
+
+    res.status(201).json(rows[0]);
+  } catch (err) {
+    if (err.code === "23505") {
+      return res.status(409).json({ error: "An account with this name already exists." });
+    }
+    next(err);
+  }
+});
+
+// ── PUT /api/accounts/:id ─────────────────────────────────────────────────────
+router.put("/:id", requireAuth("admin", "office", "billing"), async (req, res, next) => {
+  try {
+    const {
+      name, group_id, opening_balance, opening_balance_type,
+      is_party, gst_number, credit_limit, address, phone, is_active,
+    } = req.body;
+
+    const { rows } = await pool.query(
+      `UPDATE accounts SET
+         name                 = COALESCE($1, name),
+         group_id             = COALESCE($2, group_id),
+         opening_balance      = COALESCE($3, opening_balance),
+         opening_balance_type = COALESCE($4, opening_balance_type),
+         is_party             = COALESCE($5, is_party),
+         gst_number           = COALESCE($6, gst_number),
+         credit_limit         = COALESCE($7, credit_limit),
+         address              = COALESCE($8, address),
+         phone                = COALESCE($9, phone),
+         is_active            = COALESCE($10, is_active)
+       WHERE id = $11
+       RETURNING *`,
+      [
+        name?.trim(), group_id, opening_balance, opening_balance_type,
+        is_party !== undefined ? Boolean(is_party) : undefined,
+        gst_number, credit_limit, address, phone, is_active,
+        req.params.id,
+      ]
+    );
+
+    if (!rows.length) return res.status(404).json({ error: "Account not found." });
+    res.json(rows[0]);
+  } catch (err) {
+    if (err.code === "23505") {
+      return res.status(409).json({ error: "An account with this name already exists." });
+    }
+    next(err);
+  }
+});
+
+module.exports = router;

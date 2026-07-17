@@ -1,0 +1,356 @@
+import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { SearchSelect } from '../components/SearchSelect';
+import { Plus, Trash2, Save, TrendingUp, CheckCircle2, AlertCircle } from 'lucide-react';
+import api from '../services/api';
+
+export const SaleEntryPage = () => {
+  const navigate = useNavigate();
+
+  const [party, setParty] = useState(null);
+  const [entryDate, setEntryDate] = useState(new Date().toISOString().slice(0, 10));
+  const [voucherNo, setVoucherNo] = useState(`SAL-${Date.now().toString().slice(-6)}`);
+  const [narration, setNarration] = useState('');
+
+  const [lines, setLines] = useState([
+    { id: 1, item: null, qty: 500, rate: 0, sgst_rate: 2.5, cgst_rate: 2.5, igst_rate: 0 },
+  ]);
+
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState(null);
+
+  const addLine = () => {
+    setLines((prev) => [
+      ...prev,
+      { id: Date.now(), item: null, qty: 100, rate: 0, sgst_rate: 2.5, cgst_rate: 2.5, igst_rate: 0 },
+    ]);
+  };
+
+  const removeLine = (index) => {
+    if (lines.length === 1) return;
+    setLines((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const updateLine = (index, field, val) => {
+    setLines((prev) => {
+      const copy = [...prev];
+      copy[index] = { ...copy[index], [field]: val };
+      return copy;
+    });
+  };
+
+  // Live totals
+  let subtotal = 0;
+  let totalSGST = 0;
+  let totalCGST = 0;
+  let totalIGST = 0;
+
+  lines.forEach((line) => {
+    const lineAmt = (parseFloat(line.qty || 0)) * (parseFloat(line.rate || 0));
+    subtotal += lineAmt;
+    totalSGST += lineAmt * (parseFloat(line.sgst_rate || 0) / 100);
+    totalCGST += lineAmt * (parseFloat(line.cgst_rate || 0) / 100);
+    totalIGST += lineAmt * (parseFloat(line.igst_rate || 0) / 100);
+  });
+
+  const grandTotal = subtotal + totalSGST + totalCGST + totalIGST;
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSuccess(null);
+
+    if (!party) {
+      setError('Please select a Party (customer) from the master list.');
+      return;
+    }
+
+    const unselectedItems = lines.filter((l) => !l.item);
+    if (unselectedItems.length > 0) {
+      setError('Every line must have an Item selected from the Item Master.');
+      return;
+    }
+
+    setLoading(true);
+
+    try {
+      const payload = {
+        entry_date: entryDate,
+        voucher_no: voucherNo,
+        narration: narration || `Credit sale to ${party.name}`,
+        party_id: party.id,
+        lines: lines.map((l) => ({
+          item_id: l.item.id,
+          qty: parseFloat(l.qty || 0),
+          rate: parseFloat(l.rate || 0),
+          sgst_rate: parseFloat(l.sgst_rate || 0),
+          cgst_rate: parseFloat(l.cgst_rate || 0),
+          igst_rate: parseFloat(l.igst_rate || 0),
+        })),
+      };
+
+      const res = await api.post('/transactions/sale', payload);
+      setSuccess(`Credit Sale saved & posted! Journal Entry #${res.data.journal_entry_id}`);
+
+      // Reset form after 1.5s
+      setTimeout(() => {
+        setLines([{ id: 1, item: null, qty: 500, rate: 0, sgst_rate: 2.5, cgst_rate: 2.5, igst_rate: 0 }]);
+        setParty(null);
+        setNarration('');
+        setVoucherNo(`SAL-${Date.now().toString().slice(-6)}`);
+        setSuccess(null);
+      }, 2000);
+    } catch (err) {
+      setError(err.response?.data?.error || 'Failed to save sales entry.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div>
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Credit Sale Entry</h1>
+          <p className="page-subtitle">Post grey fabric sale into ledger & customer account</p>
+        </div>
+      </div>
+
+      {error && (
+        <div style={{
+          background: 'rgba(239, 68, 68, 0.15)',
+          border: '1px solid rgba(239, 68, 68, 0.3)',
+          borderRadius: '8px',
+          padding: '0.75rem 1rem',
+          marginBottom: '1.5rem',
+          color: '#f87171',
+          fontSize: '0.875rem',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '0.5rem',
+        }}>
+          <AlertCircle size={18} />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {success && (
+        <div style={{
+          background: 'rgba(16, 185, 129, 0.15)',
+          border: '1px solid rgba(16, 185, 129, 0.3)',
+          borderRadius: '8px',
+          padding: '0.75rem 1rem',
+          marginBottom: '1.5rem',
+          color: '#34d399',
+          fontSize: '0.875rem',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '0.5rem',
+        }}>
+          <CheckCircle2 size={18} />
+          <span>{success}</span>
+        </div>
+      )}
+
+      <form onSubmit={handleSubmit}>
+        <div className="glass-panel" style={{ padding: '1.5rem', marginBottom: '1.5rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: '1rem' }}>
+            <SearchSelect
+              id="sale-party-select"
+              label="Buyer / Party (Sundry Debtor)"
+              endpoint="/accounts"
+              queryParams={{ is_party: 'true' }}
+              value={party}
+              onChange={setParty}
+              placeholder="Type customer name..."
+              getOptionSubtext={(opt) => `GST: ${opt.gst_number || 'N/A'} • Phone: ${opt.phone || 'N/A'}`}
+              required
+            />
+
+            <div className="form-group">
+              <label className="form-label" htmlFor="entry-date">Invoice Date *</label>
+              <input
+                id="entry-date"
+                type="date"
+                className="form-input"
+                value={entryDate}
+                onChange={(e) => setEntryDate(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="form-group">
+              <label className="form-label" htmlFor="voucher-no">Invoice No *</label>
+              <input
+                id="voucher-no"
+                type="text"
+                className="form-input"
+                value={voucherNo}
+                onChange={(e) => setVoucherNo(e.target.value)}
+                required
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Line Items Table */}
+        <div className="glass-panel" style={{ padding: '1.5rem', marginBottom: '1.5rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+            <h3 style={{ fontSize: '1rem', fontWeight: 600 }}>Sales Items</h3>
+            <button type="button" onClick={addLine} className="btn btn-secondary btn-sm" id="add-sale-line-btn">
+              <Plus size={16} />
+              <span>Add Line</span>
+            </button>
+          </div>
+
+          <div className="table-container">
+            <table className="custom-table" id="sale-lines-table">
+              <thead>
+                <tr>
+                  <th style={{ width: '40%' }}>Item (Search Master)</th>
+                  <th style={{ width: '15%' }}>Qty</th>
+                  <th style={{ width: '15%' }}>Rate (₹)</th>
+                  <th style={{ width: '10%' }}>SGST %</th>
+                  <th style={{ width: '10%' }}>CGST %</th>
+                  <th style={{ width: '10%' }}>Amount (₹)</th>
+                  <th style={{ width: '5%' }}></th>
+                </tr>
+              </thead>
+              <tbody>
+                {lines.map((line, idx) => {
+                  const lineAmt = (parseFloat(line.qty || 0)) * (parseFloat(line.rate || 0));
+                  return (
+                    <tr key={line.id}>
+                      <td>
+                        <SearchSelect
+                          id={`sale-item-select-${idx}`}
+                          endpoint="/items"
+                          value={line.item}
+                          onChange={(itemObj) => updateLine(idx, 'item', itemObj)}
+                          placeholder="Select item..."
+                          getOptionSubtext={(opt) => `Unit: ${opt.unit} • HSN: ${opt.hsn_code || 'N/A'}`}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          id={`sale-qty-input-${idx}`}
+                          type="number"
+                          step="0.01"
+                          className="form-input"
+                          value={line.qty}
+                          onChange={(e) => updateLine(idx, 'qty', e.target.value)}
+                          required
+                        />
+                      </td>
+                      <td>
+                        <input
+                          id={`sale-rate-input-${idx}`}
+                          type="number"
+                          step="0.01"
+                          className="form-input"
+                          value={line.rate}
+                          onChange={(e) => updateLine(idx, 'rate', e.target.value)}
+                          required
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          step="0.1"
+                          className="form-input"
+                          value={line.sgst_rate}
+                          onChange={(e) => updateLine(idx, 'sgst_rate', e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          step="0.1"
+                          className="form-input"
+                          value={line.cgst_rate}
+                          onChange={(e) => updateLine(idx, 'cgst_rate', e.target.value)}
+                        />
+                      </td>
+                      <td style={{ fontFamily: 'JetBrains Mono, monospace', fontWeight: 600 }}>
+                        ₹ {lineAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          onClick={() => removeLine(idx)}
+                          className="clear-btn"
+                          style={{ color: 'var(--danger)' }}
+                          title="Remove line"
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Totals & Narration */}
+        <div className="transaction-grid">
+          <div className="glass-panel" style={{ padding: '1.5rem' }}>
+            <div className="form-group">
+              <label className="form-label" htmlFor="narration">Voucher Narration / Terms</label>
+              <textarea
+                id="narration"
+                className="form-textarea"
+                rows={3}
+                value={narration}
+                onChange={(e) => setNarration(e.target.value)}
+                placeholder="e.g. Grey fabric sales bill. Terms: 30 days credit."
+              />
+            </div>
+          </div>
+
+          <div className="glass-panel totals-card">
+            <div className="total-row">
+              <span>Subtotal</span>
+              <span>₹ {subtotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+            </div>
+            {totalSGST > 0 && (
+              <div className="total-row">
+                <span>Output SGST Payable</span>
+                <span>+ ₹ {totalSGST.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+              </div>
+            )}
+            {totalCGST > 0 && (
+              <div className="total-row">
+                <span>Output CGST Payable</span>
+                <span>+ ₹ {totalCGST.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+              </div>
+            )}
+            {totalIGST > 0 && (
+              <div className="total-row">
+                <span>Output IGST Payable</span>
+                <span>+ ₹ {totalIGST.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+              </div>
+            )}
+            <div className="total-row grand-total">
+              <span>Grand Total</span>
+              <span>₹ {grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+            </div>
+
+            <button
+              type="submit"
+              className="btn btn-primary"
+              style={{ marginTop: '1rem', width: '100%' }}
+              disabled={loading}
+              id="save-sale-btn"
+            >
+              <Save size={18} />
+              <span>{loading ? 'Posting Ledger...' : 'Save & Post Ledger'}</span>
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  );
+};
