@@ -62,7 +62,10 @@ router.get("/", requireAuth(), async (req, res, next) => {
 
     const { rows } = await pool.query(
       `SELECT i.id, i.name, i.group_id, ig.name AS group_name,
-              i.unit, i.hsn_code, i.opening_stock, i.opening_stock_value, i.is_active
+              i.unit, i.hsn_code, i.gst_rate::float AS gst_rate,
+              i.opening_stock::float AS opening_stock,
+              i.opening_stock_value::float AS opening_stock_value,
+              i.is_active
        FROM   items i
        JOIN   item_groups ig ON ig.id = i.group_id
        WHERE  ${conditions.join(" AND ")}
@@ -79,7 +82,11 @@ router.get("/", requireAuth(), async (req, res, next) => {
 router.get("/:id", requireAuth(), async (req, res, next) => {
   try {
     const { rows } = await pool.query(
-      `SELECT i.*, ig.name AS group_name
+      `SELECT i.id, i.name, i.group_id, ig.name AS group_name,
+              i.unit, i.hsn_code, i.gst_rate::float AS gst_rate,
+              i.opening_stock::float AS opening_stock,
+              i.opening_stock_value::float AS opening_stock_value,
+              i.is_active
        FROM   items i
        JOIN   item_groups ig ON ig.id = i.group_id
        WHERE  i.id = $1`,
@@ -94,7 +101,7 @@ router.get("/:id", requireAuth(), async (req, res, next) => {
 router.post("/", requireAuth("admin", "office"), async (req, res, next) => {
   try {
     const {
-      name, group_id, unit = "Mtrs", hsn_code,
+      name, group_id, unit = "Mtrs", hsn_code, gst_rate = 5.0,
       opening_stock = 0, opening_stock_value = 0,
     } = req.body;
 
@@ -103,10 +110,10 @@ router.post("/", requireAuth("admin", "office"), async (req, res, next) => {
     }
 
     const { rows } = await pool.query(
-      `INSERT INTO items (name, group_id, unit, hsn_code, opening_stock, opening_stock_value)
-       VALUES ($1,$2,$3,$4,$5,$6)
-       RETURNING *`,
-      [name.trim(), group_id, unit, hsn_code || null, opening_stock, opening_stock_value]
+      `INSERT INTO items (name, group_id, unit, hsn_code, gst_rate, opening_stock, opening_stock_value)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)
+       RETURNING *, gst_rate::float AS gst_rate`,
+      [name.trim(), group_id, unit, hsn_code || null, gst_rate, opening_stock, opening_stock_value]
     );
 
     res.status(201).json(rows[0]);
@@ -121,7 +128,7 @@ router.post("/", requireAuth("admin", "office"), async (req, res, next) => {
 // ── PUT /api/items/:id ────────────────────────────────────────────────────────
 router.put("/:id", requireAuth("admin", "office"), async (req, res, next) => {
   try {
-    const { name, group_id, unit, hsn_code, opening_stock, opening_stock_value, is_active } = req.body;
+    const { name, group_id, unit, hsn_code, gst_rate, opening_stock, opening_stock_value, is_active } = req.body;
 
     const { rows } = await pool.query(
       `UPDATE items SET
@@ -129,12 +136,13 @@ router.put("/:id", requireAuth("admin", "office"), async (req, res, next) => {
          group_id            = COALESCE($2, group_id),
          unit                = COALESCE($3, unit),
          hsn_code            = COALESCE($4, hsn_code),
-         opening_stock       = COALESCE($5, opening_stock),
-         opening_stock_value = COALESCE($6, opening_stock_value),
-         is_active           = COALESCE($7, is_active)
-       WHERE id = $8
-       RETURNING *`,
-      [name?.trim(), group_id, unit, hsn_code, opening_stock, opening_stock_value, is_active, req.params.id]
+         gst_rate            = COALESCE($5, gst_rate),
+         opening_stock       = COALESCE($6, opening_stock),
+         opening_stock_value = COALESCE($7, opening_stock_value),
+         is_active           = COALESCE($8, is_active)
+       WHERE id = $9
+       RETURNING *, gst_rate::float AS gst_rate`,
+      [name?.trim(), group_id, unit, hsn_code, gst_rate, opening_stock, opening_stock_value, is_active, req.params.id]
     );
 
     if (!rows.length) return res.status(404).json({ error: "Item not found." });

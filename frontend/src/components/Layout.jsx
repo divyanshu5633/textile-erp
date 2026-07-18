@@ -14,7 +14,10 @@ import {
   Scale,
   PieChart,
   FileText,
-  Clock
+  Clock,
+  Factory,
+  PackageCheck,
+  Building2
 } from 'lucide-react';
 
 export const Layout = () => {
@@ -33,7 +36,7 @@ export const Layout = () => {
           <div className="brand-icon">T</div>
           <div>
             <div className="brand-text">Textile ERP</div>
-            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Phase 3: Reports</div>
+            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Phase 4: Inventory</div>
           </div>
         </div>
 
@@ -59,6 +62,24 @@ export const Layout = () => {
         <NavLink to="/item-groups" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
           <Layers size={18} />
           <span>Item Group Master</span>
+        </NavLink>
+
+        <div className="nav-section-title">Inventory & Production</div>
+        <NavLink to="/inventory/production" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <Factory size={18} />
+          <span>Produce Finished Goods</span>
+        </NavLink>
+        <NavLink to="/inventory/stock" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <PackageCheck size={18} />
+          <span>Current Stock</span>
+        </NavLink>
+        <NavLink to="/inventory/boms" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <Layers size={18} />
+          <span>Item BOM Ratios</span>
+        </NavLink>
+        <NavLink to="/inventory/departments" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <Building2 size={18} />
+          <span>Department Master</span>
         </NavLink>
 
         <div className="nav-section-title">Transactions</div>

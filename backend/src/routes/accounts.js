@@ -39,7 +39,7 @@ router.get("/", requireAuth(), async (req, res, next) => {
 
     if (search) {
       params.push(`%${search}%`);
-      conditions.push(`a.name ILIKE $${params.length}`);
+      conditions.push(`(a.name ILIKE $${params.length} OR COALESCE(a.phone, '') ILIKE $${params.length} OR COALESCE(a.gst_number, '') ILIKE $${params.length} OR COALESCE(a.address, '') ILIKE $${params.length} OR ag.name ILIKE $${params.length})`);
     }
     if (is_party !== undefined) {
       params.push(is_party === "true");

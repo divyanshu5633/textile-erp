@@ -4,7 +4,13 @@ import { BookOpen, Users, Package, ShoppingCart, TrendingUp, ArrowRight, ShieldC
 import api from '../services/api';
 
 export const DashboardPage = () => {
-  const [stats, setStats] = useState({ accounts: 0, parties: 0, items: 0, transactions: 0 });
+  const [stats, setStats] = useState({
+    total_parties: 0,
+    total_items: 0,
+    total_vouchers: 0,
+    total_receivables: 0,
+    total_payables: 0,
+  });
   const [recentVouchers, setRecentVouchers] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -14,25 +20,24 @@ export const DashboardPage = () => {
 
   const fetchDashboardData = async () => {
     try {
-      const [accRes, partRes, itemRes, txRes] = await Promise.all([
-        api.get('/accounts?limit=1'),
-        api.get('/accounts?is_party=true&limit=1'),
-        api.get('/items?limit=1'),
-        api.get('/transactions?limit=5'),
-      ]);
-
+      const res = await api.get('/dashboard/stats');
       setStats({
-        accounts: accRes.data.length,
-        parties: partRes.data.length,
-        items: itemRes.data.length,
-        transactions: txRes.data.length,
+        total_parties: res.data.total_parties || 0,
+        total_items: res.data.total_items || 0,
+        total_vouchers: res.data.total_vouchers || 0,
+        total_receivables: res.data.total_receivables || 0,
+        total_payables: res.data.total_payables || 0,
       });
-      setRecentVouchers(txRes.data);
+      setRecentVouchers(res.data.recent_vouchers || []);
     } catch (err) {
       console.error('Dashboard data error:', err);
     } finally {
       setLoading(false);
     }
+  };
+
+  const formatCurrency = (amt) => {
+    return `₹ ${Number(amt).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   };
 
   return (
@@ -44,34 +49,54 @@ export const DashboardPage = () => {
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1.25rem', marginBottom: '2rem' }}>
-        <div className="glass-panel" style={{ padding: '1.5rem', display: 'flex', alignItems: 'center', gap: '1rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1.25rem', marginBottom: '2rem' }}>
+        <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', alignItems: 'center', gap: '1rem' }}>
           <div style={{ padding: '0.8rem', borderRadius: '10px', background: 'rgba(99, 102, 241, 0.15)', color: 'var(--accent-primary)' }}>
             <Users size={24} />
           </div>
           <div>
             <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Party Masters</div>
-            <div style={{ fontSize: '1.5rem', fontWeight: 700 }}>{stats.parties} Parties</div>
+            <div style={{ fontSize: '1.4rem', fontWeight: 700 }}>{stats.total_parties} Parties</div>
           </div>
         </div>
 
-        <div className="glass-panel" style={{ padding: '1.5rem', display: 'flex', alignItems: 'center', gap: '1rem' }}>
+        <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', alignItems: 'center', gap: '1rem' }}>
           <div style={{ padding: '0.8rem', borderRadius: '10px', background: 'rgba(16, 185, 129, 0.15)', color: '#34d399' }}>
             <Package size={24} />
           </div>
           <div>
             <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Item Masters</div>
-            <div style={{ fontSize: '1.5rem', fontWeight: 700 }}>{stats.items} Items</div>
+            <div style={{ fontSize: '1.4rem', fontWeight: 700 }}>{stats.total_items} Items</div>
           </div>
         </div>
 
-        <div className="glass-panel" style={{ padding: '1.5rem', display: 'flex', alignItems: 'center', gap: '1rem' }}>
+        <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', alignItems: 'center', gap: '1rem' }}>
           <div style={{ padding: '0.8rem', borderRadius: '10px', background: 'rgba(245, 158, 11, 0.15)', color: '#fbbf24' }}>
             <ShoppingCart size={24} />
           </div>
           <div>
             <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Vouchers Posted</div>
-            <div style={{ fontSize: '1.5rem', fontWeight: 700 }}>{stats.transactions} Ledgers</div>
+            <div style={{ fontSize: '1.4rem', fontWeight: 700 }}>{stats.total_vouchers} Entries</div>
+          </div>
+        </div>
+
+        <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', alignItems: 'center', gap: '1rem' }}>
+          <div style={{ padding: '0.8rem', borderRadius: '10px', background: 'rgba(16, 185, 129, 0.15)', color: '#34d399' }}>
+            <TrendingUp size={24} />
+          </div>
+          <div>
+            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Live Receivables</div>
+            <div style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--success)' }}>{formatCurrency(stats.total_receivables)}</div>
+          </div>
+        </div>
+
+        <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', alignItems: 'center', gap: '1rem' }}>
+          <div style={{ padding: '0.8rem', borderRadius: '10px', background: 'rgba(239, 68, 68, 0.15)', color: '#f87171' }}>
+            <BookOpen size={24} />
+          </div>
+          <div>
+            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Live Payables</div>
+            <div style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--danger)' }}>{formatCurrency(stats.total_payables)}</div>
           </div>
         </div>
       </div>

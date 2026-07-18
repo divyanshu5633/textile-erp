@@ -44,14 +44,13 @@ export const SearchSelect = ({
   // Fetch options from API when search term or dropdown open state changes
   useEffect(() => {
     let active = true;
-    if (!isOpen && !searchTerm) return;
 
     const fetchResults = async () => {
       setLoading(true);
       try {
         const params = {
           [searchParam]: searchTerm,
-          limit: 20,
+          limit: 50,
           ...queryParams,
         };
         const res = await api.get(endpoint, { params });
@@ -66,11 +65,14 @@ export const SearchSelect = ({
       }
     };
 
-    const timer = setTimeout(fetchResults, 200);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
+    // If dropdown is open OR we have a search term OR options are not loaded yet, fetch!
+    if (isOpen || searchTerm || options.length === 0) {
+      const timer = setTimeout(fetchResults, 150);
+      return () => {
+        active = false;
+        clearTimeout(timer);
+      };
+    }
   }, [searchTerm, isOpen, endpoint, searchParam, JSON.stringify(queryParams)]);
 
   const handleSelect = (option) => {

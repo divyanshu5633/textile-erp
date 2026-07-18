@@ -60,6 +60,7 @@ export const ItemListPage = () => {
               <th>Group</th>
               <th>Unit</th>
               <th>HSN Code</th>
+              <th>GST Rate</th>
               <th>Opening Stock</th>
               <th>Actions</th>
             </tr>
@@ -67,13 +68,13 @@ export const ItemListPage = () => {
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan={6} style={{ textAlign: 'center', padding: '2rem' }}>
+                <td colSpan={7} style={{ textAlign: 'center', padding: '2rem' }}>
                   Loading inventory items...
                 </td>
               </tr>
             ) : items.length === 0 ? (
               <tr>
-                <td colSpan={6} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+                <td colSpan={7} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
                   No items found. Click 'New Item' to create one.
                 </td>
               </tr>
@@ -84,6 +85,7 @@ export const ItemListPage = () => {
                   <td>{item.group_name}</td>
                   <td><span className="badge badge-info">{item.unit}</span></td>
                   <td>{item.hsn_code || '-'}</td>
+                  <td><span className="badge badge-warning">{item.gst_rate !== undefined ? item.gst_rate : 5}%</span></td>
                   <td style={{ fontFamily: 'JetBrains Mono, monospace' }}>
                     {Number(item.opening_stock).toLocaleString('en-IN')} {item.unit}
                   </td>

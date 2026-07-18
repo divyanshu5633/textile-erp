@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { SearchSelect } from '../components/SearchSelect';
 import { Plus, Trash2, Save, TrendingUp, CheckCircle2, AlertCircle } from 'lucide-react';
@@ -9,7 +9,7 @@ export const SaleEntryPage = () => {
 
   const [party, setParty] = useState(null);
   const [entryDate, setEntryDate] = useState(new Date().toISOString().slice(0, 10));
-  const [voucherNo, setVoucherNo] = useState(`SAL-${Date.now().toString().slice(-6)}`);
+  const [voucherNo, setVoucherNo] = useState('');
   const [narration, setNarration] = useState('');
 
   const [lines, setLines] = useState([
@@ -19,6 +19,22 @@ export const SaleEntryPage = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(null);
+
+  const fetchNextVoucherNo = async () => {
+    try {
+      const res = await api.get('/transactions/next-voucher-no', { params: { voucher_type: 'Sale' } });
+      if (res.data?.next_voucher_no) {
+        setVoucherNo(res.data.next_voucher_no);
+      }
+    } catch (err) {
+      console.error('Fetch next voucher no error:', err);
+      setVoucherNo(`SAL-${Date.now().toString().slice(-4)}`);
+    }
+  };
+
+  useEffect(() => {
+    fetchNextVoucherNo();
+  }, []);
 
   const addLine = () => {
     setLines((prev) => [
@@ -35,7 +51,19 @@ export const SaleEntryPage = () => {
   const updateLine = (index, field, val) => {
     setLines((prev) => {
       const copy = [...prev];
-      copy[index] = { ...copy[index], [field]: val };
+      if (field === 'item' && val && typeof val === 'object') {
+        const gstRate = val.gst_rate !== undefined ? parseFloat(val.gst_rate) : 5.0;
+        const halfRate = Math.round((gstRate / 2) * 100) / 100;
+        copy[index] = {
+          ...copy[index],
+          item: val,
+          sgst_rate: halfRate,
+          cgst_rate: halfRate,
+          igst_rate: 0,
+        };
+      } else {
+        copy[index] = { ...copy[index], [field]: val };
+      }
       return copy;
     });
   };
@@ -98,9 +126,9 @@ export const SaleEntryPage = () => {
         setLines([{ id: 1, item: null, qty: 500, rate: 0, sgst_rate: 2.5, cgst_rate: 2.5, igst_rate: 0 }]);
         setParty(null);
         setNarration('');
-        setVoucherNo(`SAL-${Date.now().toString().slice(-6)}`);
+        fetchNextVoucherNo();
         setSuccess(null);
-      }, 2000);
+      }, 1500);
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to save sales entry.');
     } finally {
@@ -154,7 +182,7 @@ export const SaleEntryPage = () => {
       )}
 
       <form onSubmit={handleSubmit}>
-        <div className="glass-panel" style={{ padding: '1.5rem', marginBottom: '1.5rem' }}>
+        <div className="glass-panel" style={{ padding: '1.5rem', marginBottom: '1.5rem', position: 'relative', zIndex: 50 }}>
           <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: '1rem' }}>
             <SearchSelect
               id="sale-party-select"
@@ -164,7 +192,7 @@ export const SaleEntryPage = () => {
               value={party}
               onChange={setParty}
               placeholder="Type customer name..."
-              getOptionSubtext={(opt) => `GST: ${opt.gst_number || 'N/A'} • Phone: ${opt.phone || 'N/A'}`}
+              getOptionSubtext={(opt) => `[${opt.group_name}] GST: ${opt.gst_number || 'N/A'} • Phone: ${opt.phone || 'N/A'}`}
               required
             />
 
@@ -204,7 +232,7 @@ export const SaleEntryPage = () => {
             </button>
           </div>
 
-          <div className="table-container">
+          <div className="table-container overflow-visible">
             <table className="custom-table" id="sale-lines-table">
               <thead>
                 <tr>

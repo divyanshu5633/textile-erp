@@ -26,6 +26,36 @@ const { postJournal, getAccountBalance } = require("../ledger");
 
 const router = express.Router();
 
+// ── GET /api/transactions/next-voucher-no ──────────────────────────────────────
+router.get("/next-voucher-no", requireAuth(), async (req, res, next) => {
+  try {
+    const type = req.query.voucher_type || "Purchase";
+    const prefix = type === "Purchase" ? "PUR-" : type === "Sale" ? "SAL-" : `${type.slice(0, 3).toUpperCase()}-`;
+
+    const { rows } = await pool.query(
+      `SELECT voucher_no FROM journal_entries WHERE voucher_type = $1`,
+      [type]
+    );
+
+    let maxNum = 0;
+    for (const r of rows) {
+      const v = r.voucher_no || "";
+      if (v.startsWith(prefix)) {
+        const numStr = v.slice(prefix.length);
+        const num = parseInt(numStr, 10);
+        if (!isNaN(num) && num > maxNum) {
+          maxNum = num;
+        }
+      }
+    }
+
+    const nextNum = maxNum + 1;
+    const nextVoucherNo = `${prefix}${String(nextNum).padStart(4, "0")}`;
+
+    res.json({ voucher_type: type, prefix, next_num: nextNum, next_voucher_no: nextVoucherNo });
+  } catch (err) { next(err); }
+});
+
 // ── Helper: resolve a "well-known" account by group name ─────────────────────
 // For purchase/sale ledgers we look up accounts by their group name
 // rather than hard-coding IDs, so the system works regardless of insert order.
@@ -142,6 +172,26 @@ router.post("/purchase", requireAuth("admin", "office", "billing"), async (req, 
       journalLines
     );
 
+    // Write stock_movements (purchase = stock in)
+    for (const line of lines) {
+      if (line.item_id && parseFloat(line.qty || 0) > 0) {
+        await client.query(
+          `INSERT INTO stock_movements
+             (item_id, movement_type, qty, reference_voucher_id, department_id, entry_date, narration, created_by)
+           VALUES ($1, 'purchase', $2, $3, $4, $5, $6, $7)`,
+          [
+            line.item_id,
+            parseFloat(line.qty),
+            result.journalEntryId,
+            req.body.department_id || null,
+            entry_date,
+            narration || `Credit purchase — ${voucher_no}`,
+            req.user?.name || "system",
+          ]
+        );
+      }
+    }
+
     await client.query("COMMIT");
 
     res.status(201).json({
@@ -233,6 +283,26 @@ router.post("/sale", requireAuth("admin", "office", "billing"), async (req, res,
       },
       journalLines
     );
+
+    // Write stock_movements (sale = stock out)
+    for (const line of lines) {
+      if (line.item_id && parseFloat(line.qty || 0) > 0) {
+        await client.query(
+          `INSERT INTO stock_movements
+             (item_id, movement_type, qty, reference_voucher_id, department_id, entry_date, narration, created_by)
+           VALUES ($1, 'sale', $2, $3, $4, $5, $6, $7)`,
+          [
+            line.item_id,
+            parseFloat(line.qty),
+            result.journalEntryId,
+            req.body.department_id || null,
+            entry_date,
+            narration || `Credit sale — ${voucher_no}`,
+            req.user?.name || "system",
+          ]
+        );
+      }
+    }
 
     await client.query("COMMIT");
 

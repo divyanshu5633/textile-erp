@@ -20,6 +20,11 @@ import { ProfitLossPage } from './pages/ProfitLossPage';
 import { BalanceSheetPage } from './pages/BalanceSheetPage';
 import { OutstandingPage } from './pages/OutstandingPage';
 
+import { StockReportPage } from './pages/StockReportPage';
+import { ConsumptionRatioPage } from './pages/ConsumptionRatioPage';
+import { ProductionEntryPage } from './pages/ProductionEntryPage';
+import { DepartmentListPage } from './pages/DepartmentListPage';
+
 export function App() {
   return (
     <BrowserRouter>
@@ -53,6 +58,12 @@ export function App() {
             <Route path="items/new" element={<ItemFormPage />} />
             <Route path="items/:id" element={<ItemFormPage />} />
             <Route path="item-groups" element={<ItemGroupListPage />} />
+
+            {/* Inventory & Production */}
+            <Route path="inventory/production" element={<ProductionEntryPage />} />
+            <Route path="inventory/stock" element={<StockReportPage />} />
+            <Route path="inventory/boms" element={<ConsumptionRatioPage />} />
+            <Route path="inventory/departments" element={<DepartmentListPage />} />
 
             {/* Transactions */}
             <Route path="transactions/purchase" element={<PurchaseEntryPage />} />

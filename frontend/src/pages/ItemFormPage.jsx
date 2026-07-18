@@ -14,6 +14,7 @@ export const ItemFormPage = () => {
     group_id: '',
     unit: 'Mtrs',
     hsn_code: '',
+    gst_rate: 5.0,
     opening_stock: 0,
     opening_stock_value: 0,
   });
@@ -46,6 +47,7 @@ export const ItemFormPage = () => {
         group_id: res.data.group_id || '',
         unit: res.data.unit || 'Mtrs',
         hsn_code: res.data.hsn_code || '',
+        gst_rate: res.data.gst_rate !== undefined ? res.data.gst_rate : 5.0,
         opening_stock: res.data.opening_stock || 0,
         opening_stock_value: res.data.opening_stock_value || 0,
       });
@@ -154,16 +156,35 @@ export const ItemFormPage = () => {
           </div>
         </div>
 
-        <div className="form-group">
-          <label className="form-label" htmlFor="hsn_code">HSN Code</label>
-          <input
-            id="hsn_code"
-            type="text"
-            className="form-input"
-            value={formData.hsn_code}
-            onChange={(e) => setFormData({ ...formData, hsn_code: e.target.value })}
-            placeholder="5208 / 5205"
-          />
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+          <div className="form-group">
+            <label className="form-label" htmlFor="hsn_code">HSN Code</label>
+            <input
+              id="hsn_code"
+              type="text"
+              className="form-input"
+              value={formData.hsn_code}
+              onChange={(e) => setFormData({ ...formData, hsn_code: e.target.value })}
+              placeholder="5208 / 5205"
+            />
+          </div>
+
+          <div className="form-group">
+            <label className="form-label" htmlFor="gst_rate">Default GST Rate (%) *</label>
+            <select
+              id="gst_rate"
+              className="form-select"
+              value={formData.gst_rate}
+              onChange={(e) => setFormData({ ...formData, gst_rate: parseFloat(e.target.value || 0) })}
+              required
+            >
+              <option value={0}>0% (Exempt)</option>
+              <option value={5.0}>5.0% (Fabric / Yarn)</option>
+              <option value={12.0}>12.0% (Made-ups)</option>
+              <option value={18.0}>18.0% (Services / Synthetics)</option>
+              <option value={28.0}>28.0% (Luxury)</option>
+            </select>
+          </div>
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
