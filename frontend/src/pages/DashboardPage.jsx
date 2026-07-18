@@ -138,15 +138,15 @@ export const DashboardPage = () => {
             <ArrowRight size={16} style={{ marginLeft: 'auto' }} />
           </Link>
 
-          <Link to="/parties/new" className="btn btn-secondary" style={{ justifyContent: 'flex-start' }}>
-            <Users size={18} />
-            <span>Create New Party</span>
+          <Link to="/reports/trial-balance" className="btn btn-secondary" style={{ justifyContent: 'flex-start' }}>
+            <BookOpen size={18} />
+            <span>View Trial Balance</span>
             <ArrowRight size={16} style={{ marginLeft: 'auto' }} />
           </Link>
 
-          <Link to="/items/new" className="btn btn-secondary" style={{ justifyContent: 'flex-start' }}>
-            <Package size={18} />
-            <span>Create New Item</span>
+          <Link to="/reports/outstanding" className="btn btn-secondary" style={{ justifyContent: 'flex-start' }}>
+            <Users size={18} />
+            <span>View Outstanding Report</span>
             <ArrowRight size={16} style={{ marginLeft: 'auto' }} />
           </Link>
         </div>

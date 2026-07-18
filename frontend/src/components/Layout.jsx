@@ -10,7 +10,11 @@ import {
   TrendingUp, 
   LogOut, 
   Shield,
-  Layers 
+  Layers,
+  Scale,
+  PieChart,
+  FileText,
+  Clock
 } from 'lucide-react';
 
 export const Layout = () => {
@@ -29,7 +33,7 @@ export const Layout = () => {
           <div className="brand-icon">T</div>
           <div>
             <div className="brand-text">Textile ERP</div>
-            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Phase 2: Ledger Core</div>
+            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Phase 3: Reports</div>
           </div>
         </div>
 
@@ -65,6 +69,24 @@ export const Layout = () => {
         <NavLink to="/transactions/sale" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
           <TrendingUp size={18} />
           <span>Credit Sale</span>
+        </NavLink>
+
+        <div className="nav-section-title">Reports</div>
+        <NavLink to="/reports/trial-balance" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <Scale size={18} />
+          <span>Trial Balance</span>
+        </NavLink>
+        <NavLink to="/reports/profit-loss" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <PieChart size={18} />
+          <span>Profit & Loss</span>
+        </NavLink>
+        <NavLink to="/reports/balance-sheet" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <FileText size={18} />
+          <span>Balance Sheet</span>
+        </NavLink>
+        <NavLink to="/reports/outstanding" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <Clock size={18} />
+          <span>Outstanding Report</span>
         </NavLink>
 
         <div style={{ marginTop: 'auto', paddingTop: '1rem', borderTop: '1px solid var(--border-color)' }}>

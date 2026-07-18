@@ -15,6 +15,11 @@ import { ItemGroupListPage } from './pages/ItemGroupListPage';
 import { PurchaseEntryPage } from './pages/PurchaseEntryPage';
 import { SaleEntryPage } from './pages/SaleEntryPage';
 
+import { TrialBalancePage } from './pages/TrialBalancePage';
+import { ProfitLossPage } from './pages/ProfitLossPage';
+import { BalanceSheetPage } from './pages/BalanceSheetPage';
+import { OutstandingPage } from './pages/OutstandingPage';
+
 export function App() {
   return (
     <BrowserRouter>
@@ -52,6 +57,12 @@ export function App() {
             {/* Transactions */}
             <Route path="transactions/purchase" element={<PurchaseEntryPage />} />
             <Route path="transactions/sale" element={<SaleEntryPage />} />
+
+            {/* Reports */}
+            <Route path="reports/trial-balance" element={<TrialBalancePage />} />
+            <Route path="reports/profit-loss" element={<ProfitLossPage />} />
+            <Route path="reports/balance-sheet" element={<BalanceSheetPage />} />
+            <Route path="reports/outstanding" element={<OutstandingPage />} />
           </Route>
 
           {/* Fallback */}
