@@ -7,6 +7,7 @@
  * PUT  /api/accounts/:id       — update
  *
  * GET  /api/account-groups     — list all groups (for the group dropdown)
+ * GET  /api/accounts/cash-bank — list cash & bank accounts (Cash-in-Hand + Bank Accounts groups)
  */
 
 "use strict";
@@ -16,6 +17,33 @@ const pool          = require("../db");
 const { requireAuth } = require("../auth");
 
 const router = express.Router();
+
+// ── GET /api/accounts/cash-bank ──────────────────────────────────────────────
+// Must be registered BEFORE /:id to avoid route conflict
+router.get("/cash-bank", requireAuth(), async (req, res, next) => {
+  try {
+    const { search = "" } = req.query;
+    const params = [];
+    let searchClause = "";
+    if (search) {
+      params.push(`%${search}%`);
+      searchClause = `AND a.name ILIKE $${params.length}`;
+    }
+
+    const { rows } = await pool.query(
+      `SELECT a.id, a.name, ag.name AS group_name, ag.main_group,
+              a.opening_balance::float, a.opening_balance_type, a.is_active
+       FROM   accounts a
+       JOIN   account_groups ag ON ag.id = a.group_id
+       WHERE  ag.name IN ('Cash-in-Hand', 'Bank Accounts')
+         AND  a.is_active = TRUE
+         ${searchClause}
+       ORDER  BY ag.name, a.name`,
+      params
+    );
+    res.json(rows);
+  } catch (err) { next(err); }
+});
 
 // ── GET /api/account-groups ───────────────────────────────────────────────────
 router.get("/account-groups", requireAuth(), async (req, res, next) => {

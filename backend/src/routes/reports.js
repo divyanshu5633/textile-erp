@@ -3,10 +3,11 @@
  *
  * Phase 3 — Financial Reports API
  *
- * GET /api/reports/trial-balance  — Every account with live balance, Dr & Cr totals
- * GET /api/reports/profit-loss     — Income & Expense accounts, Net Profit calculation
- * GET /api/reports/balance-sheet   — Assets, Liabilities & Capital (incl Net Profit)
- * GET /api/reports/outstanding      — Sundry Debtors & Creditors balances
+ * GET /api/reports/trial-balance       — Every account with live balance, Dr & Cr totals
+ * GET /api/reports/profit-loss          — Income & Expense accounts, Net Profit calculation
+ * GET /api/reports/balance-sheet        — Assets, Liabilities & Capital (incl Net Profit)
+ * GET /api/reports/outstanding           — Sundry Debtors & Creditors balances
+ * GET /api/reports/outstanding-bills     — Bill-wise outstanding for a specific party
  */
 
 "use strict";
@@ -361,6 +362,97 @@ router.get("/outstanding", requireAuth(), async (req, res, next) => {
       debtors:          filteredDebtors,
       creditors:        filteredCreditors,
     });
+  } catch (err) { next(err); }
+});
+
+// ── GET /api/reports/outstanding-bills ───────────────────────────────────────
+/**
+ * Returns bill-wise outstanding (each invoice's amount_due) for ALL parties
+ * (for the expanded Outstanding report) or for a specific party_id.
+ *
+ * Query params:
+ *   party_id    (optional) — filter to a single party
+ *   as_of_date  (optional) — defaults to today
+ *   type        (optional) — 'debtor' | 'creditor' | 'all'
+ */
+router.get("/outstanding-bills", requireAuth(), async (req, res, next) => {
+  try {
+    const { party_id, as_of_date, type = "all" } = req.query;
+    const asOf = as_of_date || new Date().toISOString().slice(0, 10);
+
+    const params   = [asOf];
+    const clauses  = ["je.entry_date <= $1"];
+
+    // Filter by voucher type (debtor = Sale, creditor = Purchase, all = both)
+    if (type === "debtor") {
+      clauses.push("je.voucher_type = 'Sale'");
+    } else if (type === "creditor") {
+      clauses.push("je.voucher_type = 'Purchase'");
+    } else {
+      clauses.push("je.voucher_type IN ('Sale', 'Purchase')");
+    }
+
+    if (party_id) {
+      params.push(Number(party_id));
+      clauses.push(`party_lines.account_id = $${params.length}`);
+    }
+
+    // This query joins invoices with their payment allocations to get amount_due per bill
+    const { rows } = await pool.query(
+      `SELECT
+         je.id                          AS invoice_entry_id,
+         je.entry_date,
+         je.voucher_type,
+         je.voucher_no,
+         je.narration,
+         a.id                           AS party_id,
+         a.name                         AS party_name,
+         ABS(SUM(
+           CASE WHEN party_lines.account_id = a.id
+                THEN party_lines.debit_amount - party_lines.credit_amount
+                ELSE 0 END
+         ))::float                      AS invoice_amount,
+         COALESCE(SUM(pa.allocated_amount)::float, 0)
+                                        AS paid_amount
+       FROM journal_entries  je
+       -- self-join to find the party line(s) in each invoice
+       JOIN journal_lines    party_lines ON party_lines.journal_entry_id = je.id
+       JOIN accounts         a           ON a.id = party_lines.account_id
+       JOIN account_groups   ag          ON ag.id = a.group_id
+       LEFT JOIN payment_allocations pa  ON pa.invoice_entry_id = je.id
+                                        AND pa.party_id = a.id
+       WHERE ${clauses.join(" AND ")}
+         AND (a.is_party = TRUE OR ag.name IN ('Sundry Debtors', 'Sundry Creditors'))
+         -- Only pick lines that represent the party's side of the posting
+         AND (
+           (je.voucher_type = 'Sale'     AND party_lines.debit_amount  > 0) OR
+           (je.voucher_type = 'Purchase' AND party_lines.credit_amount > 0)
+         )
+       GROUP BY je.id, a.id, a.name
+       HAVING
+         ABS(SUM(
+           CASE WHEN party_lines.account_id = a.id
+                THEN party_lines.debit_amount - party_lines.credit_amount
+                ELSE 0 END
+         )) - COALESCE(SUM(pa.allocated_amount), 0) > 0.001
+       ORDER BY a.name, je.entry_date ASC`,
+      params
+    );
+
+    const bills = rows.map((r) => ({
+      invoice_entry_id : r.invoice_entry_id,
+      entry_date       : r.entry_date,
+      voucher_type     : r.voucher_type,
+      voucher_no       : r.voucher_no,
+      narration        : r.narration,
+      party_id         : r.party_id,
+      party_name       : r.party_name,
+      invoice_amount   : ROUND(r.invoice_amount),
+      paid_amount      : ROUND(r.paid_amount),
+      amount_due       : ROUND(r.invoice_amount - r.paid_amount),
+    }));
+
+    res.json(bills);
   } catch (err) { next(err); }
 });
 

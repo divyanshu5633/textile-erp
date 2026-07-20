@@ -17,7 +17,9 @@ import {
   Clock,
   Factory,
   PackageCheck,
-  Building2
+  Building2,
+  Banknote,
+  CreditCard,
 } from 'lucide-react';
 
 export const Layout = () => {
@@ -36,7 +38,7 @@ export const Layout = () => {
           <div className="brand-icon">T</div>
           <div>
             <div className="brand-text">Textile ERP</div>
-            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Phase 4: Inventory</div>
+            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Phase 5: Cash & Bank</div>
           </div>
         </div>
 
@@ -90,6 +92,16 @@ export const Layout = () => {
         <NavLink to="/transactions/sale" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
           <TrendingUp size={18} />
           <span>Credit Sale</span>
+        </NavLink>
+
+        <div className="nav-section-title">Cash &amp; Bank</div>
+        <NavLink to="/transactions/receipt" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <Banknote size={18} />
+          <span>Cash/Bank Receipt</span>
+        </NavLink>
+        <NavLink to="/transactions/payment" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <CreditCard size={18} />
+          <span>Cash/Bank Payment</span>
         </NavLink>
 
         <div className="nav-section-title">Reports</div>

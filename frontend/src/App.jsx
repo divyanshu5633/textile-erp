@@ -14,6 +14,8 @@ import { ItemFormPage } from './pages/ItemFormPage';
 import { ItemGroupListPage } from './pages/ItemGroupListPage';
 import { PurchaseEntryPage } from './pages/PurchaseEntryPage';
 import { SaleEntryPage } from './pages/SaleEntryPage';
+import { CashReceiptPage } from './pages/CashReceiptPage';
+import { CashPaymentPage } from './pages/CashPaymentPage';
 
 import { TrialBalancePage } from './pages/TrialBalancePage';
 import { ProfitLossPage } from './pages/ProfitLossPage';
@@ -68,6 +70,8 @@ export function App() {
             {/* Transactions */}
             <Route path="transactions/purchase" element={<PurchaseEntryPage />} />
             <Route path="transactions/sale" element={<SaleEntryPage />} />
+            <Route path="transactions/receipt" element={<CashReceiptPage />} />
+            <Route path="transactions/payment" element={<CashPaymentPage />} />
 
             {/* Reports */}
             <Route path="reports/trial-balance" element={<TrialBalancePage />} />

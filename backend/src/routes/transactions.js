@@ -3,12 +3,17 @@
  *
  * POST /api/transactions/purchase   — Credit Purchase entry
  * POST /api/transactions/sale       — Credit Sale entry
+ * POST /api/transactions/receipt    — Cash/Bank Receipt (money received from party)
+ * POST /api/transactions/payment    — Cash/Bank Payment (money paid to party)
+ * GET  /api/transactions/open-bills — Per-invoice outstanding for a party
  * GET  /api/transactions            — list journal entries (with filters)
  * GET  /api/transactions/:id        — get journal entry + lines
  *
  * Posting logic:
  *   Credit Purchase: Dr. Purchase Account, Cr. Party (Sundry Creditor)
  *   Credit Sale:     Dr. Party (Sundry Debtor),  Cr. Sales Account
+ *   Receipt:         Dr. Cash/Bank,              Cr. Party
+ *   Payment:         Dr. Party,                  Cr. Cash/Bank
  *
  *   GST lines are also posted when gst_amount > 0:
  *   Purchase: additional Dr. Input GST A/c
@@ -30,7 +35,13 @@ const router = express.Router();
 router.get("/next-voucher-no", requireAuth(), async (req, res, next) => {
   try {
     const type = req.query.voucher_type || "Purchase";
-    const prefix = type === "Purchase" ? "PUR-" : type === "Sale" ? "SAL-" : `${type.slice(0, 3).toUpperCase()}-`;
+    const prefixMap = {
+      Purchase : "PUR-",
+      Sale     : "SAL-",
+      Receipt  : "RCT-",
+      Payment  : "PMT-",
+    };
+    const prefix = prefixMap[type] || `${type.slice(0, 3).toUpperCase()}-`;
 
     const { rows } = await pool.query(
       `SELECT voucher_no FROM journal_entries WHERE voucher_type = $1`,
@@ -53,6 +64,76 @@ router.get("/next-voucher-no", requireAuth(), async (req, res, next) => {
     const nextVoucherNo = `${prefix}${String(nextNum).padStart(4, "0")}`;
 
     res.json({ voucher_type: type, prefix, next_num: nextNum, next_voucher_no: nextVoucherNo });
+  } catch (err) { next(err); }
+});
+
+// ── GET /api/transactions/open-bills ───────────────────────────────────────────────────────
+/**
+ * Returns all invoice journal entries for a party with their bill-wise
+ * outstanding amount (original amount minus any previous allocations).
+ *
+ * Query params:
+ *   party_id (required)
+ *   type: 'debtor' | 'creditor'  (debtor = Sale invoices, creditor = Purchase)
+ *   as_of_date (optional, defaults to today)
+ */
+router.get("/open-bills", requireAuth(), async (req, res, next) => {
+  try {
+    const { party_id, type = "debtor", as_of_date } = req.query;
+    if (!party_id) return res.status(400).json({ error: "party_id is required." });
+
+    const asOf  = as_of_date || new Date().toISOString().slice(0, 10);
+    // Debtors = Sale invoices (party was Dr'd); Creditors = Purchase invoices (party was Cr'd)
+    const voucherType = type === "creditor" ? "Purchase" : "Sale";
+
+    // Fetch invoice journal entries that have a line for this party
+    const { rows: invoices } = await pool.query(
+      `SELECT
+         je.id,
+         je.entry_date,
+         je.voucher_type,
+         je.voucher_no,
+         je.narration,
+         -- Original invoice amount = the party's side of the posting
+         ABS(SUM(
+           CASE WHEN jl.account_id = $1
+                THEN jl.debit_amount - jl.credit_amount
+                ELSE 0 END
+         ))::float  AS invoice_amount,
+         -- Total already allocated (paid) against this invoice
+         COALESCE((SELECT SUM(pa.allocated_amount)
+                   FROM   payment_allocations pa
+                   WHERE  pa.invoice_entry_id = je.id
+                     AND  pa.party_id = $1)::float, 0) AS paid_amount
+       FROM journal_entries je
+       JOIN journal_lines   jl ON jl.journal_entry_id = je.id
+       WHERE je.voucher_type = $2
+         AND je.entry_date  <= $3
+         AND jl.account_id  = $1
+       GROUP BY je.id
+       HAVING ABS(SUM(
+                CASE WHEN jl.account_id = $1
+                     THEN jl.debit_amount - jl.credit_amount
+                     ELSE 0 END
+              )) > 0
+       ORDER BY je.entry_date ASC, je.id ASC`,
+      [party_id, voucherType, asOf]
+    );
+
+    const ROUND4 = (n) => Math.round(n * 10000) / 10000;
+
+    const bills = invoices.map((inv) => ({
+      id              : inv.id,
+      entry_date      : inv.entry_date,
+      voucher_type    : inv.voucher_type,
+      voucher_no      : inv.voucher_no,
+      narration       : inv.narration,
+      invoice_amount  : ROUND4(inv.invoice_amount),
+      paid_amount     : ROUND4(inv.paid_amount),
+      amount_due      : ROUND4(inv.invoice_amount - inv.paid_amount),
+    })).filter((b) => b.amount_due > 0.001); // exclude fully settled bills
+
+    res.json(bills);
   } catch (err) { next(err); }
 });
 
@@ -383,6 +464,216 @@ router.get("/:id", requireAuth(), async (req, res, next) => {
 
     res.json({ entry: entryRes.rows[0], lines: linesRes.rows });
   } catch (err) { next(err); }
+});
+
+// ─── POST /api/transactions/receipt ───────────────────────────────────────────────────────────────
+/**
+ * Cash/Bank Receipt — money received FROM a party (they pay us).
+ *
+ * Body:
+ * {
+ *   entry_date:           "YYYY-MM-DD",
+ *   voucher_no:           "RCT-0001",
+ *   narration:            "...",
+ *   cash_bank_account_id: <account id under Cash-in-Hand or Bank Accounts>,
+ *   party_id:             <Sundry Debtor account id>,
+ *   amount:               <total amount received>,
+ *   allocations: [
+ *     { invoice_entry_id: <id>, amount: <allocated amount> }  // optional bill-wise
+ *   ]
+ * }
+ *
+ * Journal: Dr. Cash/Bank,  Cr. Party
+ */
+router.post("/receipt", requireAuth("admin", "office", "billing"), async (req, res, next) => {
+  const client = await pool.connect();
+  try {
+    const {
+      entry_date,
+      voucher_no,
+      narration,
+      cash_bank_account_id,
+      party_id,
+      amount,
+      allocations = [],
+    } = req.body;
+
+    if (!entry_date || !voucher_no || !cash_bank_account_id || !party_id || !amount) {
+      return res.status(400).json({
+        error: "entry_date, voucher_no, cash_bank_account_id, party_id, and amount are required.",
+      });
+    }
+
+    const totalAmount = parseFloat(amount);
+    if (isNaN(totalAmount) || totalAmount <= 0) {
+      return res.status(400).json({ error: "amount must be a positive number." });
+    }
+
+    // Validate allocations don't exceed payment amount
+    const allocTotal = allocations.reduce((s, a) => s + parseFloat(a.amount || 0), 0);
+    if (allocTotal > totalAmount + 0.001) {
+      return res.status(400).json({
+        error: `Allocations total (${allocTotal}) exceeds amount received (${totalAmount}).`,
+      });
+    }
+
+    await client.query("BEGIN");
+
+    // Journal: Dr. Cash/Bank, Cr. Party
+    const result = await postJournal(
+      client,
+      {
+        entry_date,
+        voucher_type:        "Receipt",
+        voucher_no,
+        narration:           narration || `Receipt from party — ${voucher_no}`,
+        created_by:          req.user?.name || "system",
+        created_by_user_id:  req.user?.sub  || null,
+      },
+      [
+        { account_id: cash_bank_account_id, debit_amount: totalAmount, credit_amount: 0 },
+        { account_id: party_id,             debit_amount: 0, credit_amount: totalAmount },
+      ]
+    );
+
+    const paymentEntryId = result.journalEntryId;
+
+    // Write bill-wise allocations
+    for (const alloc of allocations) {
+      const allocAmt = parseFloat(alloc.amount || 0);
+      if (allocAmt <= 0 || !alloc.invoice_entry_id) continue;
+
+      await client.query(
+        `INSERT INTO payment_allocations
+           (payment_entry_id, invoice_entry_id, party_id, allocated_amount)
+         VALUES ($1, $2, $3, $4)`,
+        [paymentEntryId, alloc.invoice_entry_id, party_id, allocAmt]
+      );
+    }
+
+    await client.query("COMMIT");
+
+    res.status(201).json({
+      journal_entry_id:  paymentEntryId,
+      voucher_type:      "Receipt",
+      voucher_no,
+      amount:            totalAmount,
+      allocations_count: allocations.filter((a) => parseFloat(a.amount || 0) > 0).length,
+    });
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    if (err.message.includes("unbalanced")) {
+      return res.status(422).json({ error: err.message });
+    }
+    next(err);
+  } finally {
+    client.release();
+  }
+});
+
+// ─── POST /api/transactions/payment ───────────────────────────────────────────────────────────────
+/**
+ * Cash/Bank Payment — money paid TO a party (we pay them).
+ *
+ * Body:
+ * {
+ *   entry_date:           "YYYY-MM-DD",
+ *   voucher_no:           "PMT-0001",
+ *   narration:            "...",
+ *   cash_bank_account_id: <account id under Cash-in-Hand or Bank Accounts>,
+ *   party_id:             <Sundry Creditor account id>,
+ *   amount:               <total amount paid>,
+ *   allocations: [
+ *     { invoice_entry_id: <id>, amount: <allocated amount> }  // optional bill-wise
+ *   ]
+ * }
+ *
+ * Journal: Dr. Party, Cr. Cash/Bank
+ */
+router.post("/payment", requireAuth("admin", "office", "billing"), async (req, res, next) => {
+  const client = await pool.connect();
+  try {
+    const {
+      entry_date,
+      voucher_no,
+      narration,
+      cash_bank_account_id,
+      party_id,
+      amount,
+      allocations = [],
+    } = req.body;
+
+    if (!entry_date || !voucher_no || !cash_bank_account_id || !party_id || !amount) {
+      return res.status(400).json({
+        error: "entry_date, voucher_no, cash_bank_account_id, party_id, and amount are required.",
+      });
+    }
+
+    const totalAmount = parseFloat(amount);
+    if (isNaN(totalAmount) || totalAmount <= 0) {
+      return res.status(400).json({ error: "amount must be a positive number." });
+    }
+
+    // Validate allocations don't exceed payment amount
+    const allocTotal = allocations.reduce((s, a) => s + parseFloat(a.amount || 0), 0);
+    if (allocTotal > totalAmount + 0.001) {
+      return res.status(400).json({
+        error: `Allocations total (${allocTotal}) exceeds amount paid (${totalAmount}).`,
+      });
+    }
+
+    await client.query("BEGIN");
+
+    // Journal: Dr. Party, Cr. Cash/Bank
+    const result = await postJournal(
+      client,
+      {
+        entry_date,
+        voucher_type:        "Payment",
+        voucher_no,
+        narration:           narration || `Payment to party — ${voucher_no}`,
+        created_by:          req.user?.name || "system",
+        created_by_user_id:  req.user?.sub  || null,
+      },
+      [
+        { account_id: party_id,             debit_amount: totalAmount, credit_amount: 0 },
+        { account_id: cash_bank_account_id, debit_amount: 0, credit_amount: totalAmount },
+      ]
+    );
+
+    const paymentEntryId = result.journalEntryId;
+
+    // Write bill-wise allocations
+    for (const alloc of allocations) {
+      const allocAmt = parseFloat(alloc.amount || 0);
+      if (allocAmt <= 0 || !alloc.invoice_entry_id) continue;
+
+      await client.query(
+        `INSERT INTO payment_allocations
+           (payment_entry_id, invoice_entry_id, party_id, allocated_amount)
+         VALUES ($1, $2, $3, $4)`,
+        [paymentEntryId, alloc.invoice_entry_id, party_id, allocAmt]
+      );
+    }
+
+    await client.query("COMMIT");
+
+    res.status(201).json({
+      journal_entry_id:  paymentEntryId,
+      voucher_type:      "Payment",
+      voucher_no,
+      amount:            totalAmount,
+      allocations_count: allocations.filter((a) => parseFloat(a.amount || 0) > 0).length,
+    });
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    if (err.message.includes("unbalanced")) {
+      return res.status(422).json({ error: err.message });
+    }
+    next(err);
+  } finally {
+    client.release();
+  }
 });
 
 module.exports = router;
