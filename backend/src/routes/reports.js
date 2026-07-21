@@ -456,4 +456,91 @@ router.get("/outstanding-bills", requireAuth(), async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// ── GET /api/reports/gstr1-summary ───────────────────────────────────────────
+/**
+ * Internal GSTR-1 style summary — not government XML format.
+ * Groups Sale invoices by month and sums:
+ *   taxable_value = credits to "Sales Account"
+ *   cgst          = credits to "Output CGST Payable"
+ *   sgst          = credits to "Output SGST Payable"
+ *   igst          = credits to "Output IGST Payable"
+ *
+ * Query params: from_date, to_date
+ */
+router.get("/gstr1-summary", requireAuth(), async (req, res, next) => {
+  try {
+    const { from_date, to_date } = req.query;
+    const toDate   = to_date   || new Date().toISOString().slice(0, 10);
+    const fromDate = from_date || new Date(new Date().getFullYear(), 3, 1).toISOString().slice(0, 10); // Apr 1 of current year
+
+    // Pull all Sale journal lines with account name (to categorise)
+    const { rows } = await pool.query(
+      `SELECT
+         TO_CHAR(je.entry_date, 'YYYY-MM')   AS month_key,
+         TO_CHAR(je.entry_date, 'Mon YYYY')  AS month_label,
+         a.name                              AS account_name,
+         SUM(jl.credit_amount)::float        AS credit_total
+       FROM   journal_entries je
+       JOIN   journal_lines   jl ON jl.journal_entry_id = je.id
+       JOIN   accounts        a  ON a.id = jl.account_id
+       WHERE  je.voucher_type = 'Sale'
+         AND  je.entry_date  >= $1
+         AND  je.entry_date  <= $2
+         AND  jl.credit_amount > 0
+       GROUP  BY TO_CHAR(je.entry_date, 'YYYY-MM'),
+                 TO_CHAR(je.entry_date, 'Mon YYYY'),
+                 a.name
+       ORDER  BY month_key`,
+      [fromDate, toDate]
+    );
+
+    // Aggregate by month
+    const monthMap = {};
+    for (const r of rows) {
+      if (!monthMap[r.month_key]) {
+        monthMap[r.month_key] = {
+          month_key:      r.month_key,
+          month_label:    r.month_label,
+          taxable_value:  0,
+          cgst:           0,
+          sgst:           0,
+          igst:           0,
+          total_gst:      0,
+          invoice_total:  0,
+        };
+      }
+      const m   = monthMap[r.month_key];
+      const amt = parseFloat(r.credit_total) || 0;
+      const nm  = (r.account_name || "").toLowerCase();
+
+      if (nm.includes("output cgst"))    m.cgst          = ROUND(m.cgst  + amt);
+      else if (nm.includes("output sgst")) m.sgst          = ROUND(m.sgst  + amt);
+      else if (nm.includes("output igst")) m.igst          = ROUND(m.igst  + amt);
+      else if (nm.includes("sales"))       m.taxable_value = ROUND(m.taxable_value + amt);
+    }
+
+    // Compute totals per month
+    const months = Object.values(monthMap).map((m) => {
+      m.total_gst     = ROUND(m.cgst + m.sgst + m.igst);
+      m.invoice_total = ROUND(m.taxable_value + m.total_gst);
+      return m;
+    });
+
+    // Grand totals
+    const totals = months.reduce(
+      (acc, m) => ({
+        taxable_value:  ROUND(acc.taxable_value  + m.taxable_value),
+        cgst:           ROUND(acc.cgst           + m.cgst),
+        sgst:           ROUND(acc.sgst           + m.sgst),
+        igst:           ROUND(acc.igst           + m.igst),
+        total_gst:      ROUND(acc.total_gst      + m.total_gst),
+        invoice_total:  ROUND(acc.invoice_total  + m.invoice_total),
+      }),
+      { taxable_value: 0, cgst: 0, sgst: 0, igst: 0, total_gst: 0, invoice_total: 0 }
+    );
+
+    res.json({ from_date: fromDate, to_date: toDate, months, totals });
+  } catch (err) { next(err); }
+});
+
 module.exports = router;

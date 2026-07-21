@@ -21,11 +21,18 @@ import { TrialBalancePage } from './pages/TrialBalancePage';
 import { ProfitLossPage } from './pages/ProfitLossPage';
 import { BalanceSheetPage } from './pages/BalanceSheetPage';
 import { OutstandingPage } from './pages/OutstandingPage';
+import { GSTR1SummaryPage } from './pages/GSTR1SummaryPage';
+import { AgentCommissionPage } from './pages/AgentCommissionPage';
 
 import { StockReportPage } from './pages/StockReportPage';
 import { ConsumptionRatioPage } from './pages/ConsumptionRatioPage';
 import { ProductionEntryPage } from './pages/ProductionEntryPage';
 import { DepartmentListPage } from './pages/DepartmentListPage';
+
+import { SaleOrderPage } from './pages/SaleOrderPage';
+import { PurchaseOrderPage } from './pages/PurchaseOrderPage';
+import { AdvanceEntryPage } from './pages/AdvanceEntryPage';
+import { AgentListPage } from './pages/AgentListPage';
 
 export function App() {
   return (
@@ -73,11 +80,21 @@ export function App() {
             <Route path="transactions/receipt" element={<CashReceiptPage />} />
             <Route path="transactions/payment" element={<CashPaymentPage />} />
 
+            {/* Orders & Advances */}
+            <Route path="orders/sale" element={<SaleOrderPage />} />
+            <Route path="orders/purchase" element={<PurchaseOrderPage />} />
+            <Route path="advances" element={<AdvanceEntryPage />} />
+
+            {/* Agents */}
+            <Route path="agents" element={<AgentListPage />} />
+
             {/* Reports */}
             <Route path="reports/trial-balance" element={<TrialBalancePage />} />
             <Route path="reports/profit-loss" element={<ProfitLossPage />} />
             <Route path="reports/balance-sheet" element={<BalanceSheetPage />} />
             <Route path="reports/outstanding" element={<OutstandingPage />} />
+            <Route path="reports/gstr1" element={<GSTR1SummaryPage />} />
+            <Route path="reports/agent-commission" element={<AgentCommissionPage />} />
           </Route>
 
           {/* Fallback */}

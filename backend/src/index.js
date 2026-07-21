@@ -25,6 +25,9 @@ const transactionRoutes  = require("./routes/transactions");
 const reportRoutes       = require("./routes/reports");
 const dashboardRoutes    = require("./routes/dashboard");
 const inventoryRoutes    = require("./routes/inventory");
+const ordersRoutes       = require("./routes/orders");
+const advancesRoutes     = require("./routes/advances");
+const agentsRoutes       = require("./routes/agents");
 
 const app  = express();
 const PORT = process.env.PORT || 3000;
@@ -50,6 +53,9 @@ app.use("/api/transactions", transactionRoutes);
 app.use("/api/reports",      reportRoutes);
 app.use("/api/dashboard",    dashboardRoutes);
 app.use("/api/inventory",    inventoryRoutes);
+app.use("/api/orders",       ordersRoutes);
+app.use("/api/advances",     advancesRoutes);
+app.use("/api/agents",       agentsRoutes);
 
 // Top-level aliases for groups
 app.use("/api/account-groups", (req, res, next) => { req.url = "/account-groups" + (req.url === "/" ? "" : req.url); accountRoutes(req, res, next); });

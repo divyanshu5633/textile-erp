@@ -296,11 +296,15 @@ router.post("/purchase", requireAuth("admin", "office", "billing"), async (req, 
 // ─── POST /api/transactions/sale ─────────────────────────────────────────────
 /**
  * Credit Sale: Dr. Party (Sundry Debtor), Cr. Sales + GST Payable
+ * Optionally accepts:
+ *   agent_id:      link to agent for commission tracking
+ *   sale_order_id: link to sale order; triggers auto-adjustment of outstanding advances
  */
 router.post("/sale", requireAuth("admin", "office", "billing"), async (req, res, next) => {
   const client = await pool.connect();
   try {
-    const { entry_date, voucher_no, narration, party_id, lines } = req.body;
+    const { entry_date, voucher_no, narration, party_id, lines,
+            agent_id, sale_order_id } = req.body;
 
     if (!entry_date || !voucher_no || !party_id || !Array.isArray(lines) || !lines.length) {
       return res.status(400).json({ error: "entry_date, voucher_no, party_id, and lines[] are required." });
@@ -361,6 +365,8 @@ router.post("/sale", requireAuth("admin", "office", "billing"), async (req, res,
         narration:          narration || `Credit sale — ${voucher_no}`,
         created_by:         req.user?.name || "system",
         created_by_user_id: req.user?.sub || null,
+        agent_id:           agent_id    || null,
+        sale_order_id:      sale_order_id || null,
       },
       journalLines
     );
@@ -385,14 +391,55 @@ router.post("/sale", requireAuth("admin", "office", "billing"), async (req, res,
       }
     }
 
+    // ── Auto-adjust outstanding advances for this order (FIFO) ──────────────
+    let totalAdvanceApplied = 0;
+    if (sale_order_id) {
+      const { rows: outstandingAdvances } = await client.query(
+        `SELECT id, amount::float, adjusted_amount::float, journal_entry_id
+         FROM   advances
+         WHERE  sale_order_id = $1
+           AND  account_id   = $2
+           AND  adjusted_amount < amount
+         ORDER  BY entry_date, id`,
+        [sale_order_id, party_id]
+      );
+
+      let remainingInvoice = grandTotal;
+
+      for (const adv of outstandingAdvances) {
+        if (remainingInvoice <= 0) break;
+        const available = adv.amount - adv.adjusted_amount;
+        const toApply   = Math.min(available, remainingInvoice);
+        if (toApply <= 0) continue;
+
+        await client.query(
+          `INSERT INTO payment_allocations
+             (payment_entry_id, invoice_entry_id, party_id, allocated_amount)
+           VALUES ($1, $2, $3, $4)`,
+          [adv.journal_entry_id, result.journalEntryId, party_id, toApply]
+        );
+
+        await client.query(
+          `UPDATE advances SET adjusted_amount = adjusted_amount + $1 WHERE id = $2`,
+          [toApply, adv.id]
+        );
+
+        remainingInvoice    -= toApply;
+        totalAdvanceApplied += toApply;
+      }
+    }
+
     await client.query("COMMIT");
 
+    const _r4 = (n) => Math.round(n * 10000) / 10000;
     res.status(201).json({
       journal_entry_id: result.journalEntryId,
       subtotal,
       gst: { sgst: totalSGST, cgst: totalCGST, igst: totalIGST },
-      grand_total: grandTotal,
-      lines: result.lines,
+      grand_total:      grandTotal,
+      advance_applied:  _r4(totalAdvanceApplied),
+      net_receivable:   _r4(grandTotal - totalAdvanceApplied),
+      lines:            result.lines,
     });
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});

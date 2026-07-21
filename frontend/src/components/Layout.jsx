@@ -20,6 +20,10 @@ import {
   Building2,
   Banknote,
   CreditCard,
+  ClipboardList,
+  ArrowUpCircle,
+  UserCheck,
+  Receipt,
 } from 'lucide-react';
 
 export const Layout = () => {
@@ -38,7 +42,7 @@ export const Layout = () => {
           <div className="brand-icon">T</div>
           <div>
             <div className="brand-text">Textile ERP</div>
-            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Phase 5: Cash & Bank</div>
+            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Phase 6: GST &amp; Orders</div>
           </div>
         </div>
 
@@ -120,6 +124,34 @@ export const Layout = () => {
         <NavLink to="/reports/outstanding" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
           <Clock size={18} />
           <span>Outstanding Report</span>
+        </NavLink>
+        <NavLink to="/reports/gstr1" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <Receipt size={18} />
+          <span>GSTR-1 Summary</span>
+        </NavLink>
+        <NavLink to="/reports/agent-commission" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <TrendingUp size={18} />
+          <span>Agent Commission</span>
+        </NavLink>
+
+        <div className="nav-section-title">Orders &amp; Advances</div>
+        <NavLink to="/orders/sale" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <ClipboardList size={18} />
+          <span>Sale Orders</span>
+        </NavLink>
+        <NavLink to="/orders/purchase" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <ClipboardList size={18} />
+          <span>Purchase Orders</span>
+        </NavLink>
+        <NavLink to="/advances" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <ArrowUpCircle size={18} />
+          <span>Advances (Upar Entry)</span>
+        </NavLink>
+
+        <div className="nav-section-title">Agents &amp; Brokers</div>
+        <NavLink to="/agents" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <UserCheck size={18} />
+          <span>Agent Master</span>
         </NavLink>
 
         <div style={{ marginTop: 'auto', paddingTop: '1rem', borderTop: '1px solid var(--border-color)' }}>

@@ -116,8 +116,9 @@ async function postJournal(client, entry, lines) {
 
   const entryRes = await client.query(
     `INSERT INTO journal_entries
-       (entry_date, voucher_type, voucher_no, narration, created_by, created_by_user_id)
-     VALUES ($1, $2, $3, $4, $5, $6)
+       (entry_date, voucher_type, voucher_no, narration, created_by, created_by_user_id,
+        agent_id, sale_order_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      RETURNING id`,
     [
       entry.entry_date,
@@ -126,6 +127,8 @@ async function postJournal(client, entry, lines) {
       entry.narration ?? null,
       entry.created_by ?? "system",
       entry.created_by_user_id ?? null,
+      entry.agent_id ?? null,
+      entry.sale_order_id ?? null,
     ]
   );
 
