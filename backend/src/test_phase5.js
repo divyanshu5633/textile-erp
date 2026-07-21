@@ -281,6 +281,17 @@ async function run() {
     }
 
     // ────────────────────────────────────────────────────────────────────────
+    // STEP 10 — Clean up test data
+    // ────────────────────────────────────────────────────────────────────────
+    console.log("\n► STEP 10 — Clean up test data");
+    if (paymentEntryId) {
+      await pool.query("DELETE FROM payment_allocations WHERE payment_entry_id = $1", [paymentEntryId]);
+      await pool.query("DELETE FROM journal_lines WHERE journal_entry_id = $1", [paymentEntryId]);
+      await pool.query("DELETE FROM journal_entries WHERE id = $1", [paymentEntryId]);
+      console.log("  ✓ Test payment voucher and allocations deleted.");
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
     // SUMMARY
     // ────────────────────────────────────────────────────────────────────────
     console.log("\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");

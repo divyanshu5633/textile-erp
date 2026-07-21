@@ -384,10 +384,30 @@ async function run() {
     // HSN and GST rate are present (may be null if not set, that's ok)
     console.log(`  ℹ Item HSN: ${itemCheck[0].hsn_code || 'not set'}, GST rate: ${itemCheck[0].gst_rate}%`);
 
-    // All good — commit test data
+    // ── Step 14: Clean up test data ──────────────────────────────────────────
+    console.log("\n► Step 14: Cleaning up test data");
+
+    const jeIds = [G.advJournalEntryId, G.saleJournalEntryId, G.agentSaleJeId].filter(Boolean);
+    if (jeIds.length) {
+      await client.query("DELETE FROM payment_allocations WHERE payment_entry_id = ANY($1) OR invoice_entry_id = ANY($1)", [jeIds]);
+      await client.query("DELETE FROM advances WHERE journal_entry_id = ANY($1)", [jeIds]);
+      await client.query("DELETE FROM journal_lines WHERE journal_entry_id = ANY($1)", [jeIds]);
+      await client.query("DELETE FROM journal_entries WHERE id = ANY($1)", [jeIds]);
+    }
+    if (G.saleOrderId) {
+      await client.query("DELETE FROM sale_order_lines WHERE sale_order_id = $1", [G.saleOrderId]);
+      await client.query("DELETE FROM sale_orders WHERE id = $1", [G.saleOrderId]);
+    }
+    if (G.partyId) {
+      await client.query("DELETE FROM accounts WHERE id = $1", [G.partyId]);
+    }
+    if (G.agentId) {
+      await client.query("DELETE FROM agents WHERE id = $1", [G.agentId]);
+    }
+    console.log("  ✓ Test data cleaned up successfully");
+
     await client.query("COMMIT");
-    console.log("\n  ℹ Test data committed (audit trail — kept in DB)");
-    console.log(`  Party: ${G.partyName} (${G.partyId}), Sale Order: ${G.saleOrderId}, Agent: ${G.agentId}`);
+    console.log("\n  ℹ Transaction completed successfully (database cleaned)");
 
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
