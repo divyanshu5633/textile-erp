@@ -331,8 +331,8 @@ async function run() {
       `SELECT
          ag.id, ag.name, ag.commission_pct::float,
          COUNT(DISTINCT je.id) AS invoice_count,
-         SUM(jl.debit_amount)::float AS total_invoice_value,
-         (SUM(jl.debit_amount) * ag.commission_pct / 100)::float AS commission_amount
+         SUM(jl.credit_amount)::float AS total_invoice_value,
+         (SUM(jl.credit_amount) * ag.commission_pct / 100)::float AS commission_amount
        FROM agents ag
        JOIN journal_entries je ON je.agent_id = ag.id
        JOIN journal_lines jl ON jl.journal_entry_id = je.id
@@ -340,8 +340,8 @@ async function run() {
        JOIN account_groups acg ON acg.id = acc.group_id
        WHERE ag.id = $1
          AND je.voucher_type = 'Sale'
-         AND jl.debit_amount > 0
-         AND (acc.is_party = TRUE OR acg.name IN ('Sundry Debtors'))
+         AND jl.credit_amount > 0
+         AND (acc.name = 'Sales Account' OR acg.name = 'Sales Accounts')
        GROUP BY ag.id, ag.name, ag.commission_pct`,
       [G.agentId]
     );

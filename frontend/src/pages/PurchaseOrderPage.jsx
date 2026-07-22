@@ -153,18 +153,37 @@ export const PurchaseOrderPage = () => {
         </div>
         <div className="table-container">
           <table className="custom-table">
-            <thead><tr><th>Order No</th><th>Party</th><th>Date</th><th>Order Value (₹)</th><th>Status</th><th></th></tr></thead>
+            <thead>
+              <tr>
+                <th>Order No</th>
+                <th>Party</th>
+                <th>Date</th>
+                <th>Order Value (₹)</th>
+                <th>Received / Pending</th>
+                <th>Status</th>
+                <th></th>
+              </tr>
+            </thead>
             <tbody>
               {orders.length === 0
-                ? <tr><td colSpan={6} style={{ textAlign:'center', color:'var(--text-muted)', padding:'2rem' }}>No purchase orders yet.</td></tr>
+                ? <tr><td colSpan={7} style={{ textAlign:'center', color:'var(--text-muted)', padding:'2rem' }}>No purchase orders yet.</td></tr>
                 : orders.map(o => {
                     const s = STATUS_COLORS[o.status] || STATUS_COLORS.open;
+                    const rec = o.total_received_qty || 0;
+                    const ord = o.total_ordered_qty || 0;
+                    const pnd = o.total_pending_qty || 0;
                     return (
                       <tr key={o.id}>
                         <td style={{ fontFamily:'monospace', fontWeight:600 }}>{o.order_no}</td>
                         <td>{o.party_name}</td>
                         <td>{new Date(o.order_date).toLocaleDateString('en-IN')}</td>
                         <td style={{ fontFamily:'monospace' }}>₹ {fmt(o.order_value)}</td>
+                        <td>
+                          <div style={{ fontSize:'0.82rem' }}>
+                            <span style={{ color:'#34d399', fontWeight:600 }}>{fmt(rec)}</span> / {fmt(ord)} received
+                            {pnd > 0 && <span style={{ color:'#fbbf24', marginLeft:'0.4rem', fontSize:'0.75rem' }}>({fmt(pnd)} pending)</span>}
+                          </div>
+                        </td>
                         <td><span style={{ background:s.bg, color:s.color, padding:'0.2rem 0.6rem', borderRadius:'20px', fontSize:'0.75rem', fontWeight:600 }}>{s.label}</span></td>
                         <td><button className="btn btn-secondary btn-sm" onClick={() => openDetail(o.id)}><Eye size={14}/> View</button></td>
                       </tr>
@@ -177,21 +196,60 @@ export const PurchaseOrderPage = () => {
 
       {detailOrder && (
         <div style={{ position:'fixed', inset:0, background:'rgba(0,0,0,0.6)', zIndex:1000, display:'flex', alignItems:'center', justifyContent:'center' }} onClick={() => setDetailOrder(null)}>
-          <div style={{ background:'var(--surface)', border:'1px solid var(--border)', borderRadius:'12px', padding:'1.5rem', width:'580px', maxHeight:'75vh', overflowY:'auto' }} onClick={e => e.stopPropagation()}>
-            <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:'1rem' }}>
-              <h3 style={{ fontWeight:700 }}>{detailOrder.order.order_no}</h3>
+          <div style={{ background:'var(--surface)', border:'1px solid var(--border)', borderRadius:'12px', padding:'1.5rem', width:'720px', maxHeight:'85vh', overflowY:'auto' }} onClick={e => e.stopPropagation()}>
+            <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:'0.75rem' }}>
+              <div>
+                <h3 style={{ fontWeight:700, fontSize:'1.2rem' }}>{detailOrder.order.order_no}</h3>
+                <p style={{ color:'var(--text-muted)', fontSize:'0.85rem' }}>Supplier: <strong>{detailOrder.order.party_name}</strong> · Date: {new Date(detailOrder.order.order_date).toLocaleDateString('en-IN')}</p>
+              </div>
               <button className="clear-btn" onClick={() => setDetailOrder(null)}><X size={18}/></button>
             </div>
-            <p style={{ color:'var(--text-muted)', marginBottom:'1rem' }}>Supplier: <strong>{detailOrder.order.party_name}</strong> · Date: {new Date(detailOrder.order.order_date).toLocaleDateString('en-IN')}</p>
+
+            {/* Receipt progress breakdown */}
+            <div style={{ display:'grid', gridTemplateColumns:'repeat(3, 1fr)', gap:'0.75rem', marginBottom:'1.25rem' }}>
+              <div style={{ background:'rgba(255,255,255,0.03)', padding:'0.75rem', borderRadius:'8px', border:'1px solid var(--border)', textAlign:'center' }}>
+                <div style={{ fontSize:'0.75rem', color:'var(--text-muted)' }}>Total Ordered</div>
+                <div style={{ fontSize:'1.1rem', fontWeight:700 }}>
+                  {fmt(detailOrder.lines.reduce((s, l) => s + parseFloat(l.qty || 0), 0))}
+                </div>
+              </div>
+              <div style={{ background:'rgba(16,185,129,0.08)', padding:'0.75rem', borderRadius:'8px', border:'1px solid rgba(16,185,129,0.2)', textAlign:'center' }}>
+                <div style={{ fontSize:'0.75rem', color:'#34d399' }}>Received</div>
+                <div style={{ fontSize:'1.1rem', fontWeight:700, color:'#34d399' }}>
+                  {fmt(detailOrder.lines.reduce((s, l) => s + parseFloat(l.received_qty || 0), 0))}
+                </div>
+              </div>
+              <div style={{ background:'rgba(245,158,11,0.08)', padding:'0.75rem', borderRadius:'8px', border:'1px solid rgba(245,158,11,0.2)', textAlign:'center' }}>
+                <div style={{ fontSize:'0.75rem', color:'#fbbf24' }}>Pending</div>
+                <div style={{ fontSize:'1.1rem', fontWeight:700, color:'#fbbf24' }}>
+                  {fmt(detailOrder.lines.reduce((s, l) => s + parseFloat(l.pending_qty || 0), 0))}
+                </div>
+              </div>
+            </div>
+
+            <h4 style={{ fontWeight:600, fontSize:'0.9rem', marginBottom:'0.5rem' }}>Item-wise Receipt Breakdown</h4>
             <table className="custom-table">
-              <thead><tr><th>Item</th><th>Qty</th><th>Rate</th><th>Value</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>Item</th>
+                  <th style={{ textAlign:'right' }}>Ordered</th>
+                  <th style={{ textAlign:'right' }}>Received</th>
+                  <th style={{ textAlign:'right' }}>Pending</th>
+                  <th style={{ textAlign:'right' }}>Rate</th>
+                  <th style={{ textAlign:'right' }}>Value</th>
+                </tr>
+              </thead>
               <tbody>
                 {detailOrder.lines.map(l => (
                   <tr key={l.id}>
-                    <td>{l.item_name}</td>
-                    <td>{fmt(l.qty)} {l.unit}</td>
-                    <td>₹ {fmt(l.rate)}</td>
-                    <td style={{ fontFamily:'monospace' }}>₹ {fmt(parseFloat(l.qty) * parseFloat(l.rate))}</td>
+                    <td style={{ fontWeight:500 }}>{l.item_name}</td>
+                    <td style={{ textAlign:'right' }}>{fmt(l.qty)} {l.unit}</td>
+                    <td style={{ textAlign:'right', color:'#34d399', fontWeight:600 }}>{fmt(l.received_qty)} {l.unit}</td>
+                    <td style={{ textAlign:'right', color: l.pending_qty > 0 ? '#fbbf24' : 'var(--text-muted)', fontWeight: l.pending_qty > 0 ? 600 : 400 }}>
+                      {fmt(l.pending_qty)} {l.unit}
+                    </td>
+                    <td style={{ textAlign:'right' }}>₹ {fmt(l.rate)}</td>
+                    <td style={{ textAlign:'right', fontFamily:'monospace' }}>₹ {fmt(parseFloat(l.qty) * parseFloat(l.rate))}</td>
                   </tr>
                 ))}
               </tbody>

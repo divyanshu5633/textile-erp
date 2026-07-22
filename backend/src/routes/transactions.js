@@ -162,14 +162,98 @@ async function findOrCreateSystemAccount(client, name, groupName) {
   return accRes.rows[0].id;
 }
 
+async function updateSaleOrderStatus(client, saleOrderId) {
+  if (!saleOrderId) return;
+  const { rows: orderRows } = await client.query(
+    "SELECT status FROM sale_orders WHERE id = $1",
+    [saleOrderId]
+  );
+  if (!orderRows.length || orderRows[0].status === "cancelled") return;
+
+  const { rows: lineTotals } = await client.query(
+    `SELECT sol.item_id, sol.qty AS ordered_qty,
+            COALESCE(SUM(sm.qty), 0)::float AS delivered_qty
+     FROM   sale_order_lines sol
+     LEFT JOIN journal_entries je ON je.sale_order_id = sol.sale_order_id
+     LEFT JOIN stock_movements sm ON sm.reference_voucher_id = je.id
+                                 AND sm.item_id = sol.item_id
+                                 AND sm.movement_type = 'sale'
+     WHERE  sol.sale_order_id = $1
+     GROUP BY sol.id, sol.item_id, sol.qty`,
+    [saleOrderId]
+  );
+
+  let totalOrdered   = 0;
+  let totalDelivered = 0;
+  for (const row of lineTotals) {
+    totalOrdered   += parseFloat(row.ordered_qty || 0);
+    totalDelivered += parseFloat(row.delivered_qty || 0);
+  }
+
+  let newStatus = "open";
+  if (totalDelivered >= totalOrdered && totalOrdered > 0) {
+    newStatus = "fulfilled";
+  } else if (totalDelivered > 0) {
+    newStatus = "partial";
+  }
+
+  await client.query(
+    "UPDATE sale_orders SET status = $1 WHERE id = $2",
+    [newStatus, saleOrderId]
+  );
+}
+
+async function updatePurchaseOrderStatus(client, purchaseOrderId) {
+  if (!purchaseOrderId) return;
+
+  const { rows: orderRows } = await client.query(
+    "SELECT status FROM purchase_orders WHERE id = $1",
+    [purchaseOrderId]
+  );
+  if (!orderRows.length || orderRows[0].status === "cancelled") return;
+
+  const { rows: lineTotals } = await client.query(
+    `SELECT pol.item_id, pol.qty AS ordered_qty,
+            COALESCE(SUM(sm.qty), 0)::float AS received_qty
+     FROM   purchase_order_lines pol
+     LEFT JOIN journal_entries je ON je.purchase_order_id = pol.purchase_order_id
+     LEFT JOIN stock_movements sm ON sm.reference_voucher_id = je.id
+                                 AND sm.item_id = pol.item_id
+                                 AND sm.movement_type = 'purchase'
+     WHERE  pol.purchase_order_id = $1
+     GROUP BY pol.id, pol.item_id, pol.qty`,
+    [purchaseOrderId]
+  );
+
+  let totalOrdered  = 0;
+  let totalReceived = 0;
+  for (const row of lineTotals) {
+    totalOrdered  += parseFloat(row.ordered_qty || 0);
+    totalReceived += parseFloat(row.received_qty || 0);
+  }
+
+  let newStatus = "open";
+  if (totalReceived >= totalOrdered && totalOrdered > 0) {
+    newStatus = "fulfilled";
+  } else if (totalReceived > 0) {
+    newStatus = "partial";
+  }
+
+  await client.query(
+    "UPDATE purchase_orders SET status = $1 WHERE id = $2",
+    [newStatus, purchaseOrderId]
+  );
+}
+
 // ─── POST /api/transactions/purchase ─────────────────────────────────────────
 /**
  * Body:
  * {
- *   entry_date:    "YYYY-MM-DD",
- *   voucher_no:    "PUR-001",
- *   narration:     "...",
- *   party_id:      <account_id of supplier>,
+ *   entry_date:        "YYYY-MM-DD",
+ *   voucher_no:        "PUR-001",
+ *   narration:         "...",
+ *   party_id:          <account_id of supplier>,
+ *   purchase_order_id: <optional PO ID>,
  *   lines: [
  *     { item_id, qty, rate, sgst_rate, cgst_rate, igst_rate }
  *   ]
@@ -180,7 +264,7 @@ async function findOrCreateSystemAccount(client, name, groupName) {
 router.post("/purchase", requireAuth("admin", "office", "billing"), async (req, res, next) => {
   const client = await pool.connect();
   try {
-    const { entry_date, voucher_no, narration, party_id, lines } = req.body;
+    const { entry_date, voucher_no, narration, party_id, lines, purchase_order_id } = req.body;
 
     if (!entry_date || !voucher_no || !party_id || !Array.isArray(lines) || !lines.length) {
       return res.status(400).json({ error: "entry_date, voucher_no, party_id, and lines[] are required." });
@@ -244,11 +328,12 @@ router.post("/purchase", requireAuth("admin", "office", "billing"), async (req, 
       client,
       {
         entry_date,
-        voucher_type:      "Purchase",
+        voucher_type:       "Purchase",
         voucher_no,
-        narration:         narration || `Credit purchase — ${voucher_no}`,
-        created_by:        req.user?.name || "system",
+        narration:          narration || `Credit purchase — ${voucher_no}`,
+        created_by:         req.user?.name || "system",
         created_by_user_id: req.user?.sub || null,
+        purchase_order_id:  purchase_order_id || null,
       },
       journalLines
     );
@@ -271,6 +356,10 @@ router.post("/purchase", requireAuth("admin", "office", "billing"), async (req, 
           ]
         );
       }
+    }
+
+    if (purchase_order_id) {
+      await updatePurchaseOrderStatus(client, purchase_order_id);
     }
 
     await client.query("COMMIT");
@@ -427,6 +516,8 @@ router.post("/sale", requireAuth("admin", "office", "billing"), async (req, res,
         remainingInvoice    -= toApply;
         totalAdvanceApplied += toApply;
       }
+
+      await updateSaleOrderStatus(client, sale_order_id);
     }
 
     await client.query("COMMIT");

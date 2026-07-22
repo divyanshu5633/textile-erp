@@ -8,6 +8,8 @@ export const PurchaseEntryPage = () => {
   const navigate = useNavigate();
 
   const [party, setParty] = useState(null);
+  const [purchaseOrder, setPurchaseOrder] = useState(null);
+  const [purchaseOrders, setPurchaseOrders] = useState([]);
   const [entryDate, setEntryDate] = useState(new Date().toISOString().slice(0, 10));
   const [voucherNo, setVoucherNo] = useState('');
   const [narration, setNarration] = useState('');
@@ -35,6 +37,50 @@ export const PurchaseEntryPage = () => {
   useEffect(() => {
     fetchNextVoucherNo();
   }, []);
+
+  const loadPurchaseOrders = async (partyId) => {
+    if (!partyId) { setPurchaseOrders([]); return; }
+    try {
+      const res = await api.get('/orders/purchase', { params: { party_id: partyId } });
+      const openOrPartial = res.data.filter(o => o.status === 'open' || o.status === 'partial');
+      setPurchaseOrders(openOrPartial);
+    } catch { setPurchaseOrders([]); }
+  };
+
+  const handlePartyChange = (p) => {
+    setParty(p);
+    setPurchaseOrder(null);
+    if (p) { loadPurchaseOrders(p.id); }
+    else setPurchaseOrders([]);
+  };
+
+  const handleOrderChange = async (orderId) => {
+    const found = purchaseOrders.find(o => String(o.id) === String(orderId));
+    setPurchaseOrder(found || null);
+    if (found) {
+      try {
+        const res = await api.get(`/orders/purchase/${found.id}`);
+        const pendingLines = (res.data.lines || [])
+          .filter(l => parseFloat(l.pending_qty !== undefined ? l.pending_qty : l.qty || 0) > 0)
+          .map((l, i) => {
+            const gstRate = l.gst_rate !== undefined ? parseFloat(l.gst_rate) : 5.0;
+            const halfRate = Math.round((gstRate / 2) * 100) / 100;
+            return {
+              id: Date.now() + i,
+              item: { id: l.item_id, name: l.item_name, unit: l.unit, hsn_code: l.hsn_code, gst_rate: l.gst_rate },
+              qty: parseFloat(l.pending_qty !== undefined ? l.pending_qty : l.qty || 0),
+              rate: parseFloat(l.rate || 0),
+              sgst_rate: halfRate,
+              cgst_rate: halfRate,
+              igst_rate: 0,
+            };
+          });
+        if (pendingLines.length > 0) {
+          setLines(pendingLines);
+        }
+      } catch { /* ignore */ }
+    }
+  };
 
   const addLine = () => {
     setLines((prev) => [
@@ -108,6 +154,7 @@ export const PurchaseEntryPage = () => {
         voucher_no: voucherNo,
         narration: narration || `Credit purchase from ${party.name}`,
         party_id: party.id,
+        purchase_order_id: purchaseOrder ? purchaseOrder.id : null,
         lines: lines.map((l) => ({
           item_id: l.item.id,
           qty: parseFloat(l.qty || 0),
@@ -125,6 +172,7 @@ export const PurchaseEntryPage = () => {
       setTimeout(() => {
         setLines([{ id: 1, item: null, qty: 100, rate: 0, sgst_rate: 2.5, cgst_rate: 2.5, igst_rate: 0 }]);
         setParty(null);
+        setPurchaseOrder(null);
         setNarration('');
         fetchNextVoucherNo();
         setSuccess(null);
@@ -183,18 +231,36 @@ export const PurchaseEntryPage = () => {
 
       <form onSubmit={handleSubmit}>
         <div className="glass-panel" style={{ padding: '1.5rem', marginBottom: '1.5rem', position: 'relative', zIndex: 50 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: '1rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: party ? '2fr 1.5fr 1fr 1fr' : '2fr 1fr 1fr', gap: '1rem' }}>
             <SearchSelect
               id="purchase-party-select"
-              label="Supplier / Party (Sundry Creditor)"
+              label="Supplier / Party (Sundry Creditor) *"
               endpoint="/accounts"
               queryParams={{ is_party: 'true' }}
               value={party}
-              onChange={setParty}
+              onChange={handlePartyChange}
               placeholder="Type supplier name..."
               getOptionSubtext={(opt) => `[${opt.group_name}] GST: ${opt.gst_number || 'N/A'} • Phone: ${opt.phone || 'N/A'}`}
               required
             />
+
+            {party && (
+              <div className="form-group">
+                <label className="form-label">Link Purchase Order (Optional)</label>
+                <select
+                  className="form-input"
+                  value={purchaseOrder?.id || ''}
+                  onChange={(e) => handleOrderChange(e.target.value)}
+                >
+                  <option value="">-- No Purchase Order --</option>
+                  {purchaseOrders.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.order_no} ({new Date(o.order_date).toLocaleDateString('en-IN')}) — {o.status.toUpperCase()} ({o.total_pending_qty || 0} pending)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div className="form-group">
               <label className="form-label" htmlFor="entry-date">Invoice / Entry Date *</label>

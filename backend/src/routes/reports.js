@@ -377,7 +377,7 @@ router.get("/outstanding", requireAuth(), async (req, res, next) => {
  */
 router.get("/outstanding-bills", requireAuth(), async (req, res, next) => {
   try {
-    const { party_id, as_of_date, type = "all" } = req.query;
+    const { party_id, as_of_date, type = "all", include_settled } = req.query;
     const asOf = as_of_date || new Date().toISOString().slice(0, 10);
 
     const params   = [asOf];
@@ -396,6 +396,17 @@ router.get("/outstanding-bills", requireAuth(), async (req, res, next) => {
       params.push(Number(party_id));
       clauses.push(`party_lines.account_id = $${params.length}`);
     }
+
+    const showSettled = include_settled === "true" || include_settled === "1" || include_settled === true;
+
+    const havingClause = showSettled
+      ? ""
+      : `HAVING
+         ABS(SUM(
+           CASE WHEN party_lines.account_id = a.id
+                THEN party_lines.debit_amount - party_lines.credit_amount
+                ELSE 0 END
+         )) - COALESCE(SUM(pa.allocated_amount), 0) > 0.001`;
 
     // This query joins invoices with their payment allocations to get amount_due per bill
     const { rows } = await pool.query(
@@ -429,28 +440,36 @@ router.get("/outstanding-bills", requireAuth(), async (req, res, next) => {
            (je.voucher_type = 'Purchase' AND party_lines.credit_amount > 0)
          )
        GROUP BY je.id, a.id, a.name
-       HAVING
-         ABS(SUM(
-           CASE WHEN party_lines.account_id = a.id
-                THEN party_lines.debit_amount - party_lines.credit_amount
-                ELSE 0 END
-         )) - COALESCE(SUM(pa.allocated_amount), 0) > 0.001
+       ${havingClause}
        ORDER BY a.name, je.entry_date ASC`,
       params
     );
 
-    const bills = rows.map((r) => ({
-      invoice_entry_id : r.invoice_entry_id,
-      entry_date       : r.entry_date,
-      voucher_type     : r.voucher_type,
-      voucher_no       : r.voucher_no,
-      narration        : r.narration,
-      party_id         : r.party_id,
-      party_name       : r.party_name,
-      invoice_amount   : ROUND(r.invoice_amount),
-      paid_amount      : ROUND(r.paid_amount),
-      amount_due       : ROUND(r.invoice_amount - r.paid_amount),
-    }));
+    const bills = rows.map((r) => {
+      const invAmt  = ROUND(r.invoice_amount);
+      let paidAmt   = ROUND(r.paid_amount);
+      let dueAmt    = ROUND(r.invoice_amount - r.paid_amount);
+      const isSettled = dueAmt <= 0.001;
+
+      if (isSettled) {
+        dueAmt = 0;
+        paidAmt = invAmt; // Paid amount matching Bill Amount
+      }
+
+      return {
+        invoice_entry_id : r.invoice_entry_id,
+        entry_date       : r.entry_date,
+        voucher_type     : r.voucher_type,
+        voucher_no       : r.voucher_no,
+        narration        : r.narration,
+        party_id         : r.party_id,
+        party_name       : r.party_name,
+        invoice_amount   : invAmt,
+        paid_amount      : paidAmt,
+        amount_due       : dueAmt,
+        is_settled       : isSettled,
+      };
+    });
 
     res.json(bills);
   } catch (err) { next(err); }

@@ -1,24 +1,44 @@
 import React from 'react';
 import { Calendar, RefreshCw } from 'lucide-react';
 
-export const DateRangeFilter = ({ fromDate, toDate, onChange, onReset }) => {
+export const DateRangeFilter = ({
+  fromDate,
+  toDate,
+  onChange,
+  onFromDateChange,
+  onToDateChange,
+  onReset,
+  onApply,
+  loading = false,
+  label = 'Date Range Filter:',
+  children,
+}) => {
+  const triggerChange = (newFrom, newTo) => {
+    if (typeof onChange === 'function') {
+      onChange({ fromDate: newFrom, toDate: newTo });
+    } else {
+      if (typeof onFromDateChange === 'function') onFromDateChange(newFrom);
+      if (typeof onToDateChange === 'function') onToDateChange(newTo);
+    }
+  };
+
   const setPreset = (preset) => {
     const today = new Date();
     const currentYear = today.getFullYear();
     const currentMonth = today.getMonth(); // 0-indexed
 
     if (preset === 'all') {
-      onChange({ fromDate: '', toDate: '' });
+      triggerChange('', '');
     } else if (preset === 'thisMonth') {
       const start = new Date(currentYear, currentMonth, 1).toISOString().slice(0, 10);
       const end = today.toISOString().slice(0, 10);
-      onChange({ fromDate: start, toDate: end });
+      triggerChange(start, end);
     } else if (preset === 'thisFY') {
       // Indian Financial Year: April 1 to March 31
       let fyStartYear = currentMonth >= 3 ? currentYear : currentYear - 1;
       const start = `${fyStartYear}-04-01`;
       const end = today.toISOString().slice(0, 10);
-      onChange({ fromDate: start, toDate: end });
+      triggerChange(start, end);
     }
   };
 
@@ -27,7 +47,7 @@ export const DateRangeFilter = ({ fromDate, toDate, onChange, onReset }) => {
       <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--text-secondary)', fontWeight: 500 }}>
           <Calendar size={18} style={{ color: 'var(--accent-primary)' }} />
-          <span>Date Range Filter:</span>
+          <span>{label}</span>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -37,7 +57,7 @@ export const DateRangeFilter = ({ fromDate, toDate, onChange, onReset }) => {
             className="form-control"
             style={{ width: '150px', padding: '0.4rem 0.6rem' }}
             value={fromDate || ''}
-            onChange={(e) => onChange({ fromDate: e.target.value, toDate })}
+            onChange={(e) => triggerChange(e.target.value, toDate || '')}
           />
         </div>
 
@@ -48,12 +68,24 @@ export const DateRangeFilter = ({ fromDate, toDate, onChange, onReset }) => {
             className="form-control"
             style={{ width: '150px', padding: '0.4rem 0.6rem' }}
             value={toDate || ''}
-            onChange={(e) => onChange({ fromDate, toDate: e.target.value })}
+            onChange={(e) => triggerChange(fromDate || '', e.target.value)}
           />
         </div>
+
+        {onApply && (
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={onApply}
+            disabled={loading}
+          >
+            {loading ? 'Applying...' : 'Apply Filter'}
+          </button>
+        )}
       </div>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+        {children}
         <button
           type="button"
           className="btn btn-secondary btn-sm"

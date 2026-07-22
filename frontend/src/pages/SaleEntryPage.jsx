@@ -39,8 +39,9 @@ export const SaleEntryPage = () => {
   const loadSaleOrders = useCallback(async (partyId) => {
     if (!partyId) { setSaleOrders([]); return; }
     try {
-      const res = await api.get('/orders/sale', { params: { party_id: partyId, status: 'open' } });
-      setSaleOrders(res.data);
+      const res = await api.get('/orders/sale', { params: { party_id: partyId } });
+      const openOrPartial = res.data.filter(o => o.status === 'open' || o.status === 'partial');
+      setSaleOrders(openOrPartial);
     } catch { setSaleOrders([]); }
   }, []);
 
@@ -63,11 +64,35 @@ export const SaleEntryPage = () => {
     else setSaleOrders([]);
   };
 
-  const handleOrderChange = (orderId) => {
+  const handleOrderChange = async (orderId) => {
     const found = saleOrders.find(o => String(o.id) === String(orderId));
     setSaleOrder(found || null);
-    if (found && party) loadOutstandingAdvances(party.id, found.id);
-    else if (party) loadOutstandingAdvances(party.id, null);
+    if (found && party) {
+      loadOutstandingAdvances(party.id, found.id);
+      try {
+        const res = await api.get(`/orders/sale/${found.id}`);
+        const pendingLines = (res.data.lines || [])
+          .filter(l => parseFloat(l.pending_qty !== undefined ? l.pending_qty : l.qty || 0) > 0)
+          .map((l, i) => {
+            const gstRate = l.gst_rate !== undefined ? parseFloat(l.gst_rate) : 5.0;
+            const halfRate = Math.round((gstRate / 2) * 100) / 100;
+            return {
+              id: Date.now() + i,
+              item: { id: l.item_id, name: l.item_name, unit: l.unit, hsn_code: l.hsn_code, gst_rate: l.gst_rate },
+              qty: parseFloat(l.pending_qty !== undefined ? l.pending_qty : l.qty || 0),
+              rate: parseFloat(l.rate || 0),
+              sgst_rate: halfRate,
+              cgst_rate: halfRate,
+              igst_rate: 0,
+            };
+          });
+        if (pendingLines.length > 0) {
+          setLines(pendingLines);
+        }
+      } catch { /* ignore */ }
+    } else if (party) {
+      loadOutstandingAdvances(party.id, null);
+    }
   };
 
   const addLine = () => setLines(prev => [
@@ -326,7 +351,7 @@ export const SaleEntryPage = () => {
               <div style={{ marginTop:'0.75rem', padding:'0.6rem 0.9rem', background:'rgba(251,191,36,0.08)', borderRadius:'6px', fontSize:'0.82rem', color:'#fbbf24' }}>
                 <TrendingUp size={13} style={{ verticalAlign:'middle', marginRight:'0.3rem' }}/>
                 <strong>{agent.name}</strong> · {agent.commission_pct}% commission
-                {grandTotal > 0 && <span style={{ color:'var(--text-muted)' }}> = ₹ {fmtN(grandTotal * agent.commission_pct / 100)}</span>}
+                {subtotal > 0 && <span style={{ color:'var(--text-muted)' }}> = ₹ {fmtN(subtotal * agent.commission_pct / 100)}</span>}
               </div>
             )}
           </div>

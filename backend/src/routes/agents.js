@@ -86,11 +86,10 @@ router.put("/:id", requireAuth("admin", "office"), async (req, res, next) => {
 // ── GET /api/agents/commission-report ────────────────────────────────────────
 /**
  * Agent Commission Report
- * Returns total invoice value and commission earned per agent for a date range.
+ * Returns total taxable sales value and commission earned per agent for a date range.
  *
- * Commission = SUM(invoice_grand_total) × agent.commission_pct / 100
- * Invoice grand total = SUM of debit lines on Sale journal entries for that agent
- *   (the party debit = full invoice amount incl. GST)
+ * Commission = SUM(taxable_value) × agent.commission_pct / 100
+ * Taxable value = SUM of credit lines on "Sales Account" for that agent (excluding GST)
  *
  * Query params: from_date, to_date
  */
@@ -100,7 +99,7 @@ router.get("/commission-report", requireAuth(), async (req, res, next) => {
     const toDate   = to_date   || new Date().toISOString().slice(0, 10);
     const fromDate = from_date || "2000-01-01";
 
-    // Sum the party's debit line (which equals the grand total of each Sale invoice)
+    // Sum the Sales Account credit lines (taxable_value before GST)
     // then multiply by the agent's commission_pct
     const { rows } = await pool.query(
       `SELECT
@@ -108,8 +107,8 @@ router.get("/commission-report", requireAuth(), async (req, res, next) => {
          ag.name                           AS agent_name,
          ag.commission_pct::float          AS commission_pct,
          COUNT(DISTINCT je.id)             AS invoice_count,
-         SUM(jl.debit_amount)::float       AS total_invoice_value,
-         (SUM(jl.debit_amount) * ag.commission_pct / 100)::float AS commission_amount
+         SUM(jl.credit_amount)::float      AS total_taxable_value,
+         (SUM(jl.credit_amount) * ag.commission_pct / 100)::float AS commission_amount
        FROM   agents ag
        JOIN   journal_entries je ON je.agent_id = ag.id
        JOIN   journal_lines   jl ON jl.journal_entry_id = je.id
@@ -118,8 +117,8 @@ router.get("/commission-report", requireAuth(), async (req, res, next) => {
        WHERE  je.voucher_type = 'Sale'
          AND  je.entry_date  >= $1
          AND  je.entry_date  <= $2
-         AND  jl.debit_amount > 0
-         AND  (acc.is_party = TRUE OR acg.name IN ('Sundry Debtors'))
+         AND  jl.credit_amount > 0
+         AND  (acc.name = 'Sales Account' OR acg.name = 'Sales Accounts')
        GROUP  BY ag.id, ag.name, ag.commission_pct
        ORDER  BY commission_amount DESC`,
       [fromDate, toDate]
@@ -130,7 +129,8 @@ router.get("/commission-report", requireAuth(), async (req, res, next) => {
       agent_name:          r.agent_name,
       commission_pct:      ROUND(r.commission_pct),
       invoice_count:       parseInt(r.invoice_count, 10),
-      total_invoice_value: ROUND(r.total_invoice_value),
+      total_invoice_value: ROUND(r.total_taxable_value),
+      total_taxable_value: ROUND(r.total_taxable_value),
       commission_amount:   ROUND(r.commission_amount),
     }));
 

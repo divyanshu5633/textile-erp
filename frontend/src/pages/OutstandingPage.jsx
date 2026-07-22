@@ -11,6 +11,7 @@ export const OutstandingPage = () => {
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate]     = useState('');
   const [activeTab, setActiveTab] = useState('all'); // 'all' | 'debtors' | 'creditors'
+  const [showSettled, setShowSettled] = useState(false);
   const [report, setReport]     = useState(null);
   const [loading, setLoading]   = useState(true);
   const [error, setError]       = useState('');
@@ -43,6 +44,21 @@ export const OutstandingPage = () => {
 
   useEffect(() => { fetchOutstanding(); }, [fromDate, toDate, activeTab]);
 
+  const fetchPartyBills = async (partyId, partyType, includeSettledVal = showSettled) => {
+    setBillsLoading((prev) => ({ ...prev, [partyId]: true }));
+    try {
+      const billType = partyType === 'debtor' ? 'debtor' : 'creditor';
+      const params = { party_id: partyId, type: billType, include_settled: includeSettledVal ? 'true' : 'false' };
+      if (toDate) params.as_of_date = toDate;
+      const res = await api.get('/reports/outstanding-bills', { params });
+      setBillsMap((prev) => ({ ...prev, [partyId]: res.data }));
+    } catch {
+      setBillsMap((prev) => ({ ...prev, [partyId]: [] }));
+    } finally {
+      setBillsLoading((prev) => ({ ...prev, [partyId]: false }));
+    }
+  };
+
   // Toggle bill-wise expansion for a party
   const toggleParty = async (partyId, partyType) => {
     const next = new Set(expandedParties);
@@ -56,19 +72,18 @@ export const OutstandingPage = () => {
 
     // Fetch bills if not already loaded
     if (!billsMap[partyId]) {
-      setBillsLoading((prev) => ({ ...prev, [partyId]: true }));
-      try {
-        const billType = partyType === 'debtor' ? 'debtor' : 'creditor';
-        const res = await api.get('/reports/outstanding-bills', {
-          params: { party_id: partyId, type: billType },
-        });
-        setBillsMap((prev) => ({ ...prev, [partyId]: res.data }));
-      } catch {
-        setBillsMap((prev) => ({ ...prev, [partyId]: [] }));
-      } finally {
-        setBillsLoading((prev) => ({ ...prev, [partyId]: false }));
-      }
+      await fetchPartyBills(partyId, partyType, showSettled);
     }
+  };
+
+  const handleToggleSettled = (checked) => {
+    setShowSettled(checked);
+    // Re-fetch bills for expanded parties with updated include_settled setting
+    expandedParties.forEach((partyId) => {
+      const isDebtor = report?.debtors?.some((p) => p.id === partyId);
+      const partyType = isDebtor ? 'debtor' : 'creditor';
+      fetchPartyBills(partyId, partyType, checked);
+    });
   };
 
   const formatCurrency = (amt) =>
@@ -87,7 +102,11 @@ export const OutstandingPage = () => {
         </tr>
       );
     }
-    const bills = billsMap[partyId] || [];
+    const allBills = billsMap[partyId] || [];
+    const bills = showSettled
+      ? allBills
+      : allBills.filter((b) => !b.is_settled && b.amount_due > 0);
+
     if (bills.length === 0) {
       return (
         <tr>
@@ -97,29 +116,57 @@ export const OutstandingPage = () => {
         </tr>
       );
     }
-    return bills.map((bill) => (
-      <tr key={bill.invoice_entry_id} style={{ background: 'rgba(0,0,0,0.12)', fontSize: '0.82rem' }}>
-        <td style={{ padding: '0.5rem 0.75rem 0.5rem 3rem', borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
-          <FileText size={12} style={{ marginRight: '0.35rem', opacity: 0.5 }} />
-          {bill.voucher_no}
-        </td>
-        <td style={{ padding: '0.5rem 0.75rem', borderBottom: '1px solid rgba(255,255,255,0.04)', color: 'var(--text-muted)' }}>
-          {fmtDate(bill.entry_date)}
-        </td>
-        <td colSpan={2} style={{ padding: '0.5rem 0.75rem', borderBottom: '1px solid rgba(255,255,255,0.04)', color: 'var(--text-secondary)', fontStyle: 'italic', fontSize: '0.8rem' }}>
-          {bill.narration || '—'}
-        </td>
-        <td style={{ padding: '0.5rem 0.75rem', textAlign: 'right', borderBottom: '1px solid rgba(255,255,255,0.04)', color: 'var(--text-muted)' }}>
-          {formatCurrency(bill.invoice_amount)}
-        </td>
-        <td style={{ padding: '0.5rem 0.75rem', textAlign: 'right', borderBottom: '1px solid rgba(255,255,255,0.04)', color: 'var(--text-muted)' }}>
-          {bill.paid_amount > 0 ? `− ${formatCurrency(bill.paid_amount)}` : '—'}
-        </td>
-        <td style={{ padding: '0.5rem 0.75rem', textAlign: 'right', borderBottom: '1px solid rgba(255,255,255,0.04)', fontWeight: 700, color: accentColor }}>
-          {formatCurrency(bill.amount_due)}
-        </td>
-      </tr>
-    ));
+    return bills.map((bill) => {
+      const isSettled = bill.is_settled || bill.amount_due <= 0;
+      return (
+        <tr
+          key={bill.invoice_entry_id}
+          style={{
+            background: isSettled ? 'rgba(0,0,0,0.06)' : 'rgba(0,0,0,0.12)',
+            fontSize: '0.82rem',
+            opacity: isSettled ? 0.8 : 1,
+          }}
+        >
+          <td style={{ padding: '0.5rem 0.75rem 0.5rem 3rem', borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.35rem' }}>
+              <FileText size={12} style={{ opacity: 0.5 }} />
+              <span>{bill.voucher_no}</span>
+              {isSettled && (
+                <span
+                  style={{
+                    padding: '0.1rem 0.4rem',
+                    borderRadius: '4px',
+                    fontSize: '0.68rem',
+                    fontWeight: 600,
+                    background: 'rgba(16, 185, 129, 0.15)',
+                    color: '#34d399',
+                    border: '1px solid rgba(16, 185, 129, 0.3)',
+                    letterSpacing: '0.02em',
+                  }}
+                >
+                  Settled
+                </span>
+              )}
+            </div>
+          </td>
+          <td style={{ padding: '0.5rem 0.75rem', borderBottom: '1px solid rgba(255,255,255,0.04)', color: 'var(--text-muted)' }}>
+            {fmtDate(bill.entry_date)}
+          </td>
+          <td colSpan={2} style={{ padding: '0.5rem 0.75rem', borderBottom: '1px solid rgba(255,255,255,0.04)', color: 'var(--text-secondary)', fontStyle: 'italic', fontSize: '0.8rem' }}>
+            {bill.narration || '—'}
+          </td>
+          <td style={{ padding: '0.5rem 0.75rem', textAlign: 'right', borderBottom: '1px solid rgba(255,255,255,0.04)', color: 'var(--text-muted)' }}>
+            {formatCurrency(bill.invoice_amount)}
+          </td>
+          <td style={{ padding: '0.5rem 0.75rem', textAlign: 'right', borderBottom: '1px solid rgba(255,255,255,0.04)', color: 'var(--text-muted)' }}>
+            {bill.paid_amount > 0 ? `− ${formatCurrency(bill.paid_amount)}` : '—'}
+          </td>
+          <td style={{ padding: '0.5rem 0.75rem', textAlign: 'right', borderBottom: '1px solid rgba(255,255,255,0.04)', fontWeight: 700, color: isSettled ? 'var(--text-muted)' : accentColor }}>
+            {formatCurrency(bill.amount_due)}
+          </td>
+        </tr>
+      );
+    });
   };
 
   const PartyTable = ({ parties, partyType, accentColor, totalLabel, totalAmount }) => (
@@ -252,7 +299,33 @@ export const OutstandingPage = () => {
         toDate={toDate}
         onChange={({ fromDate: f, toDate: t }) => { setFromDate(f); setToDate(t); }}
         onReset={() => { setFromDate(''); setToDate(''); }}
-      />
+      >
+        <label
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '0.5rem',
+            cursor: 'pointer',
+            userSelect: 'none',
+            fontSize: '0.85rem',
+            fontWeight: 500,
+            color: showSettled ? 'var(--text-primary)' : 'var(--text-muted)',
+            padding: '0.35rem 0.75rem',
+            borderRadius: '20px',
+            background: showSettled ? 'rgba(99, 102, 241, 0.15)' : 'rgba(255, 255, 255, 0.04)',
+            border: showSettled ? '1px solid rgba(99, 102, 241, 0.4)' : '1px solid var(--border-color)',
+            transition: 'all 0.2s ease',
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={showSettled}
+            onChange={(e) => handleToggleSettled(e.target.checked)}
+            style={{ accentColor: 'var(--accent-primary)', cursor: 'pointer' }}
+          />
+          <span>Show Settled Bills</span>
+        </label>
+      </DateRangeFilter>
 
       {loading ? (
         <div className="glass-panel" style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-muted)' }}>

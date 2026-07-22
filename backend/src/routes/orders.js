@@ -65,12 +65,25 @@ router.get("/sale", requireAuth(), async (req, res, next) => {
     const { rows } = await pool.query(
       `SELECT so.id, so.order_no, so.party_id, a.name AS party_name,
               so.order_date, so.status, so.narration, so.created_at,
-              COALESCE(SUM(sol.qty * sol.rate), 0)::float AS order_value
+              COALESCE(SUM(sol.qty * sol.rate), 0)::float AS order_value,
+              COALESCE(SUM(sol.qty), 0)::float AS total_ordered_qty,
+              COALESCE(del.total_delivered, 0)::float AS total_delivered_qty,
+              GREATEST(0, COALESCE(SUM(sol.qty), 0) - COALESCE(del.total_delivered, 0))::float AS total_pending_qty
        FROM   sale_orders so
        JOIN   accounts a ON a.id = so.party_id
-       LEFT   JOIN sale_order_lines sol ON sol.sale_order_id = so.id
+       LEFT JOIN sale_order_lines sol ON sol.sale_order_id = so.id
+       LEFT JOIN (
+         SELECT sol_inner.sale_order_id,
+                SUM(sm.qty)::float AS total_delivered
+         FROM   sale_order_lines sol_inner
+         JOIN   journal_entries je ON je.sale_order_id = sol_inner.sale_order_id
+         JOIN   stock_movements sm ON sm.reference_voucher_id = je.id
+                                  AND sm.item_id = sol_inner.item_id
+                                  AND sm.movement_type = 'sale'
+         GROUP BY sol_inner.sale_order_id
+       ) del ON del.sale_order_id = so.id
        WHERE  ${conditions.join(" AND ")}
-       GROUP  BY so.id, a.name
+       GROUP  BY so.id, a.name, del.total_delivered
        ORDER  BY so.order_date DESC, so.id DESC
        LIMIT  $${params.length - 1} OFFSET $${params.length}`,
       params
@@ -92,10 +105,18 @@ router.get("/sale/:id", requireAuth(), async (req, res, next) => {
     if (!orders.length) return res.status(404).json({ error: "Sale order not found." });
 
     const { rows: lines } = await pool.query(
-      `SELECT sol.*, i.name AS item_name, i.unit, i.hsn_code, i.gst_rate::float AS gst_rate
+      `SELECT sol.id, sol.sale_order_id, sol.item_id, sol.qty::float AS qty, sol.rate::float AS rate,
+              i.name AS item_name, i.unit, i.hsn_code, i.gst_rate::float AS gst_rate,
+              COALESCE(SUM(sm.qty), 0)::float AS delivered_qty,
+              GREATEST(0, sol.qty - COALESCE(SUM(sm.qty), 0))::float AS pending_qty
        FROM   sale_order_lines sol
        JOIN   items i ON i.id = sol.item_id
+       LEFT JOIN journal_entries je ON je.sale_order_id = sol.sale_order_id
+       LEFT JOIN stock_movements sm ON sm.reference_voucher_id = je.id
+                                   AND sm.item_id = sol.item_id
+                                   AND sm.movement_type = 'sale'
        WHERE  sol.sale_order_id = $1
+       GROUP  BY sol.id, sol.sale_order_id, sol.item_id, sol.qty, sol.rate, i.id, i.name, i.unit, i.hsn_code, i.gst_rate
        ORDER  BY sol.id`,
       [req.params.id]
     );
@@ -189,12 +210,25 @@ router.get("/purchase", requireAuth(), async (req, res, next) => {
     const { rows } = await pool.query(
       `SELECT po.id, po.order_no, po.party_id, a.name AS party_name,
               po.order_date, po.status, po.narration, po.created_at,
-              COALESCE(SUM(pol.qty * pol.rate), 0)::float AS order_value
+              COALESCE(SUM(pol.qty * pol.rate), 0)::float AS order_value,
+              COALESCE(SUM(pol.qty), 0)::float AS total_ordered_qty,
+              COALESCE(rec.total_received, 0)::float AS total_received_qty,
+              GREATEST(0, COALESCE(SUM(pol.qty), 0) - COALESCE(rec.total_received, 0))::float AS total_pending_qty
        FROM   purchase_orders po
        JOIN   accounts a ON a.id = po.party_id
-       LEFT   JOIN purchase_order_lines pol ON pol.purchase_order_id = po.id
+       LEFT JOIN purchase_order_lines pol ON pol.purchase_order_id = po.id
+       LEFT JOIN (
+         SELECT pol_inner.purchase_order_id,
+                SUM(sm.qty)::float AS total_received
+         FROM   purchase_order_lines pol_inner
+         JOIN   journal_entries je ON je.purchase_order_id = pol_inner.purchase_order_id
+         JOIN   stock_movements sm ON sm.reference_voucher_id = je.id
+                                  AND sm.item_id = pol_inner.item_id
+                                  AND sm.movement_type = 'purchase'
+         GROUP BY pol_inner.purchase_order_id
+       ) rec ON rec.purchase_order_id = po.id
        WHERE  ${conditions.join(" AND ")}
-       GROUP  BY po.id, a.name
+       GROUP  BY po.id, a.name, rec.total_received
        ORDER  BY po.order_date DESC, po.id DESC
        LIMIT  $${params.length - 1} OFFSET $${params.length}`,
       params
@@ -216,10 +250,18 @@ router.get("/purchase/:id", requireAuth(), async (req, res, next) => {
     if (!orders.length) return res.status(404).json({ error: "Purchase order not found." });
 
     const { rows: lines } = await pool.query(
-      `SELECT pol.*, i.name AS item_name, i.unit, i.hsn_code
+      `SELECT pol.id, pol.purchase_order_id, pol.item_id, pol.qty::float AS qty, pol.rate::float AS rate,
+              i.name AS item_name, i.unit, i.hsn_code,
+              COALESCE(SUM(sm.qty), 0)::float AS received_qty,
+              GREATEST(0, pol.qty - COALESCE(SUM(sm.qty), 0))::float AS pending_qty
        FROM   purchase_order_lines pol
        JOIN   items i ON i.id = pol.item_id
+       LEFT JOIN journal_entries je ON je.purchase_order_id = pol.purchase_order_id
+       LEFT JOIN stock_movements sm ON sm.reference_voucher_id = je.id
+                                   AND sm.item_id = pol.item_id
+                                   AND sm.movement_type = 'purchase'
        WHERE  pol.purchase_order_id = $1
+       GROUP  BY pol.id, pol.purchase_order_id, pol.item_id, pol.qty, pol.rate, i.id, i.name, i.unit, i.hsn_code
        ORDER  BY pol.id`,
       [req.params.id]
     );

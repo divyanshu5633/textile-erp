@@ -69,8 +69,16 @@ export const Layout = () => {
           <Layers size={18} />
           <span>Item Group Master</span>
         </NavLink>
+        <NavLink to="/inventory/departments" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <Building2 size={18} />
+          <span>Department Master</span>
+        </NavLink>
+        <NavLink to="/agents" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <UserCheck size={18} />
+          <span>Agent Master</span>
+        </NavLink>
 
-        <div className="nav-section-title">Inventory & Production</div>
+        <div className="nav-section-title">Inventory &amp; Production</div>
         <NavLink to="/inventory/production" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
           <Factory size={18} />
           <span>Produce Finished Goods</span>
@@ -82,10 +90,6 @@ export const Layout = () => {
         <NavLink to="/inventory/boms" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
           <Layers size={18} />
           <span>Item BOM Ratios</span>
-        </NavLink>
-        <NavLink to="/inventory/departments" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
-          <Building2 size={18} />
-          <span>Department Master</span>
         </NavLink>
 
         <div className="nav-section-title">Transactions</div>
@@ -146,12 +150,6 @@ export const Layout = () => {
         <NavLink to="/advances" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
           <ArrowUpCircle size={18} />
           <span>Advances (Upar Entry)</span>
-        </NavLink>
-
-        <div className="nav-section-title">Agents &amp; Brokers</div>
-        <NavLink to="/agents" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
-          <UserCheck size={18} />
-          <span>Agent Master</span>
         </NavLink>
 
         <div style={{ marginTop: 'auto', paddingTop: '1rem', borderTop: '1px solid var(--border-color)' }}>
