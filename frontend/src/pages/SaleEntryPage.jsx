@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { SearchSelect } from '../components/SearchSelect';
+import { InvoiceViewModal } from '../components/InvoiceViewModal';
 import {
   Plus, Trash2, Save, TrendingUp, CheckCircle2, AlertCircle,
-  ArrowUpCircle, Tag, Truck, ShieldAlert
+  ArrowUpCircle, Tag, Truck, ShieldAlert, FileCheck, Printer, Eye, RefreshCw
 } from 'lucide-react';
 import api from '../services/api';
 
@@ -56,9 +57,15 @@ export const SaleEntryPage = () => {
   const [lines, setLines] = useState([emptyLine()]);
 
   // ── Credit limit state ─────────────────────────────────────────────────────
-  const [creditStatus, setCreditStatus]         = useState(null);   // { credit_limit, outstanding_balance, has_limit }
-  const [creditWarning, setCreditWarning]        = useState(null);   // non-null = warning message string
-  const [creditOverrideOk, setCreditOverrideOk] = useState(false);  // checkbox
+  const [creditStatus, setCreditStatus]         = useState(null);
+  const [creditWarning, setCreditWarning]        = useState(null);
+  const [creditOverrideOk, setCreditOverrideOk] = useState(false);
+
+  // ── Post-Save & Compliance state ───────────────────────────────────────────
+  const [savedInvoice, setSavedInvoice]     = useState(null); // { id, voucher_no, irn, eway_bill_no, ... }
+  const [showModalId, setShowModalId]       = useState(null);
+  const [generatingIrn, setGeneratingIrn]   = useState(false);
+  const [generatingEway, setGeneratingEway] = useState(false);
 
   // ── UI state ───────────────────────────────────────────────────────────────
   const [loading, setLoading] = useState(false);
@@ -176,7 +183,6 @@ export const SaleEntryPage = () => {
       }
       return copy;
     });
-    // Reset credit override when amounts change
     setCreditOverrideOk(false);
   };
 
@@ -196,7 +202,7 @@ export const SaleEntryPage = () => {
   const advToApply    = Math.min(totalAdvAvail, grandTotal);
   const netReceivable = grandTotal - advToApply;
 
-  // ── Credit limit check (reactive, runs when grandTotal or creditStatus changes) ──
+  // ── Credit limit check (reactive) ──
   useEffect(() => {
     setCreditOverrideOk(false);
     if (!creditStatus?.has_limit || grandTotal <= 0) {
@@ -215,7 +221,7 @@ export const SaleEntryPage = () => {
     }
   }, [grandTotal, creditStatus]);
 
-  // ── Submit ─────────────────────────────────────────────────────────────────
+  // ── Submit Credit Sale ─────────────────────────────────────────────────────
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError(''); setSuccess(null);
@@ -223,7 +229,6 @@ export const SaleEntryPage = () => {
     if (!party) { setError('Please select a Party (customer) from the master list.'); return; }
     if (lines.some(l => !l.item)) { setError('Every line must have an Item selected from the Item Master.'); return; }
 
-    // Credit limit hard-gate: if warning shown, checkbox must be checked
     if (creditWarning && !creditOverrideOk) {
       setError('Please acknowledge the credit limit warning before saving.');
       return;
@@ -257,22 +262,67 @@ export const SaleEntryPage = () => {
 
       const res        = await api.post('/transactions/sale', payload);
       const advApplied = res.data.advance_applied || 0;
+      const invId      = res.data.journal_entry_id;
+
+      setSavedInvoice({
+        id: invId,
+        voucher_no: voucherNo,
+        party_name: party.name,
+        grand_total: grandTotal,
+        vehicle_number: shipVehicle,
+        irn: null,
+        eway_bill_no: null,
+      });
+
       setSuccess(
-        `Credit Sale saved & posted! Entry #${res.data.journal_entry_id}` +
+        `Credit Sale saved & posted! Invoice #${voucherNo} (Journal #${invId})` +
         (advApplied > 0 ? ` · ₹ ${fmtN(advApplied)} advance auto-adjusted` : '')
       );
 
-      setTimeout(() => {
-        setLines([emptyLine()]);
-        setParty(null); setAgent(null); setSaleOrder(null);
-        setTransporter(null); setShipVehicle(''); setLrNumber('');
-        setNarration(''); setOutstandingAdv([]); setSaleOrders([]);
-        setCreditStatus(null); setCreditWarning(null); setCreditOverrideOk(false);
-        fetchNextVoucherNo(); setSuccess(null);
-      }, 2500);
+      // Reset form fields for new entry
+      setLines([emptyLine()]);
+      setParty(null); setAgent(null); setSaleOrder(null);
+      setTransporter(null); setShipVehicle(''); setLrNumber('');
+      setNarration(''); setOutstandingAdv([]); setSaleOrders([]);
+      setCreditStatus(null); setCreditWarning(null); setCreditOverrideOk(false);
+      fetchNextVoucherNo();
+
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to save sales entry.');
     } finally { setLoading(false); }
+  };
+
+  // ── Post-Save Direct E-Invoice / E-Way Bill Actions ───────────────────────
+  const handleDirectGenerateIrn = async () => {
+    if (!savedInvoice?.id) return;
+    setError(''); setGeneratingIrn(true);
+    try {
+      const res = await api.post(`/transactions/sale/${savedInvoice.id}/einvoice`);
+      setSavedInvoice(prev => ({
+        ...prev,
+        irn: res.data.irn,
+        ack_no: res.data.ack_no,
+      }));
+      setSuccess(`✅ E-Invoice (IRN) generated: ${res.data.irn.slice(0, 16)}…`);
+    } catch (err) {
+      setError(err.response?.data?.error || 'Failed to generate E-Invoice.');
+    } finally { setGeneratingIrn(false); }
+  };
+
+  const handleDirectGenerateEway = async () => {
+    if (!savedInvoice?.id) return;
+    setError(''); setGeneratingEway(true);
+    try {
+      const res = await api.post(`/transactions/sale/${savedInvoice.id}/ewaybill`);
+      setSavedInvoice(prev => ({
+        ...prev,
+        eway_bill_no: res.data.eway_bill_no,
+        eway_bill_valid_until: res.data.eway_bill_valid_until,
+      }));
+      setSuccess(`✅ E-Way Bill generated: ${res.data.eway_bill_no}`);
+    } catch (err) {
+      setError(err.response?.data?.error || 'Failed to generate E-Way Bill.');
+    } finally { setGeneratingEway(false); }
   };
 
   // ── Render ─────────────────────────────────────────────────────────────────
@@ -285,12 +335,82 @@ export const SaleEntryPage = () => {
         </div>
       </div>
 
+      {/* ── Saved Invoice Action Panel (Only enabled/visible after save) ── */}
+      {savedInvoice && (
+        <div style={{
+          background:'rgba(30, 41, 59, 0.85)', border:'2px solid var(--accent, #38bdf8)',
+          borderRadius:'12px', padding:'1.25rem 1.5rem', marginBottom:'1.5rem',
+          boxShadow:'0 10px 25px -5px rgba(0,0,0,0.3)', position:'relative', zIndex:60
+        }} id="saved-invoice-compliance-panel">
+          <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', flexWrap:'wrap', gap:'1rem', marginBottom:'1rem' }}>
+            <div>
+              <div style={{ fontSize:'0.75rem', textTransform:'uppercase', letterSpacing:'1px', color:'#38bdf8', fontWeight:700 }}>
+                Saved Invoice Actions · #{savedInvoice.voucher_no}
+              </div>
+              <div style={{ fontSize:'1.05rem', fontWeight:700, color:'var(--text)' }}>
+                {savedInvoice.party_name} · ₹ {fmtN(savedInvoice.grand_total)}
+              </div>
+            </div>
+            <div style={{ display:'flex', gap:'0.75rem', flexWrap:'wrap' }}>
+              <button
+                id="btn-direct-einvoice"
+                type="button"
+                onClick={handleDirectGenerateIrn}
+                disabled={generatingIrn || Boolean(savedInvoice.irn)}
+                className="btn btn-primary btn-sm"
+                style={{ background: savedInvoice.irn ? 'rgba(16,185,129,0.2)' : undefined, borderColor: savedInvoice.irn ? '#34d399' : undefined }}
+              >
+                <FileCheck size={16}/>
+                <span>{savedInvoice.irn ? '✓ IRN Generated' : (generatingIrn ? 'Generating IRN…' : 'Generate E-Invoice (IRN)')}</span>
+              </button>
+
+              <button
+                id="btn-direct-ewaybill"
+                type="button"
+                onClick={handleDirectGenerateEway}
+                disabled={generatingEway || Boolean(savedInvoice.eway_bill_no)}
+                className="btn btn-secondary btn-sm"
+                style={{ borderColor:'#38bdf8', color:'#38bdf8', background: savedInvoice.eway_bill_no ? 'rgba(56,189,248,0.15)' : undefined }}
+              >
+                <Truck size={16}/>
+                <span>{savedInvoice.eway_bill_no ? '✓ E-Way Bill Generated' : (generatingEway ? 'Generating E-Way Bill…' : 'Generate E-Way Bill')}</span>
+              </button>
+
+              <button
+                id="btn-open-invoice-modal"
+                type="button"
+                onClick={() => setShowModalId(savedInvoice.id)}
+                className="btn btn-secondary btn-sm"
+              >
+                <Eye size={16}/><span>View &amp; Print Invoice</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Generated badges */}
+          {(savedInvoice.irn || savedInvoice.eway_bill_no) && (
+            <div style={{ display:'flex', gap:'1rem', flexWrap:'wrap', paddingTop:'0.75rem', borderTop:'1px solid rgba(255,255,255,0.1)', fontSize:'0.82rem' }}>
+              {savedInvoice.irn && (
+                <div style={{ background:'rgba(16,185,129,0.12)', border:'1px solid rgba(16,185,129,0.3)', padding:'0.4rem 0.75rem', borderRadius:'6px', color:'#34d399' }}>
+                  <strong>IRN:</strong> <span style={{ fontFamily:'monospace' }}>{savedInvoice.irn}</span>
+                </div>
+              )}
+              {savedInvoice.eway_bill_no && (
+                <div style={{ background:'rgba(56,189,248,0.12)', border:'1px solid rgba(56,189,248,0.3)', padding:'0.4rem 0.75rem', borderRadius:'6px', color:'#38bdf8' }}>
+                  <strong>E-Way Bill No:</strong> <span style={{ fontFamily:'monospace', fontWeight:700 }}>{savedInvoice.eway_bill_no}</span>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {error && (
         <div style={{ background:'rgba(239,68,68,0.15)', border:'1px solid rgba(239,68,68,0.3)', borderRadius:'8px', padding:'0.75rem 1rem', marginBottom:'1.5rem', color:'#f87171', fontSize:'0.875rem', display:'flex', alignItems:'center', gap:'0.5rem' }}>
           <AlertCircle size={18}/><span>{error}</span>
         </div>
       )}
-      {success && (
+      {success && !savedInvoice && (
         <div style={{ background:'rgba(16,185,129,0.15)', border:'1px solid rgba(16,185,129,0.3)', borderRadius:'8px', padding:'0.75rem 1rem', marginBottom:'1.5rem', color:'#34d399', fontSize:'0.875rem', display:'flex', alignItems:'center', gap:'0.5rem' }}>
           <CheckCircle2 size={18}/><span>{success}</span>
         </div>
@@ -369,7 +489,6 @@ export const SaleEntryPage = () => {
               value={transporter}
               onChange={(t) => {
                 setTransporter(t);
-                // Pre-fill vehicle number from transporter default if field is empty
                 if (t?.vehicle_number && !shipVehicle) setShipVehicle(t.vehicle_number);
               }}
               placeholder="Search transporter..."
@@ -562,7 +681,6 @@ export const SaleEntryPage = () => {
               </>
             )}
 
-            {/* Credit status chip */}
             {creditStatus?.has_limit && !creditWarning && grandTotal > 0 && (
               <div style={{ marginTop:'0.5rem', padding:'0.4rem 0.6rem', background:'rgba(16,185,129,0.1)', borderRadius:'6px', fontSize:'0.78rem', color:'#34d399', display:'flex', alignItems:'center', gap:'0.4rem' }}>
                 <CheckCircle2 size={12}/>
@@ -580,6 +698,17 @@ export const SaleEntryPage = () => {
           </div>
         </div>
       </form>
+
+      {/* Invoice Printable View Modal */}
+      {showModalId && (
+        <InvoiceViewModal
+          invoiceId={showModalId}
+          onClose={() => setShowModalId(null)}
+          onUpdate={() => {
+            // Refetch saved invoice details if needed
+          }}
+        />
+      )}
     </div>
   );
 };

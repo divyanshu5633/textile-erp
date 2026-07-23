@@ -28,6 +28,7 @@ const express           = require("express");
 const pool              = require("../db");
 const { requireAuth }   = require("../auth");
 const { postJournal, getAccountBalance } = require("../ledger");
+const gstApiService                      = require("../services/gstApiService");
 
 const router = express.Router();
 
@@ -703,13 +704,18 @@ router.get("/", requireAuth(), async (req, res, next) => {
 router.get("/:id", requireAuth(), async (req, res, next) => {
   try {
     const entryRes = await pool.query(
-      "SELECT * FROM journal_entries WHERE id = $1",
+      `SELECT je.*, t.name AS transporter_name, t.gstin AS transporter_gstin
+       FROM   journal_entries je
+       LEFT   JOIN transporters t ON t.id = je.transporter_id
+       WHERE  je.id = $1`,
       [req.params.id]
     );
     if (!entryRes.rows.length) return res.status(404).json({ error: "Transaction not found." });
 
+    const entry = entryRes.rows[0];
+
     const linesRes = await pool.query(
-      `SELECT jl.*, a.name AS account_name
+      `SELECT jl.*, a.name AS account_name, a.is_party, a.gst_number, a.address, a.phone
        FROM   journal_lines jl
        JOIN   accounts a ON a.id = jl.account_id
        WHERE  jl.journal_entry_id = $1
@@ -717,9 +723,199 @@ router.get("/:id", requireAuth(), async (req, res, next) => {
       [req.params.id]
     );
 
-    res.json({ entry: entryRes.rows[0], lines: linesRes.rows });
+    // Find party account line
+    const partyLine = linesRes.rows.find(l => l.is_party);
+
+    let invoiceLines = [];
+    if (entry.voucher_type === "Sale") {
+      const invLinesRes = await pool.query(
+        `SELECT sil.*, i.name AS item_name, i.unit, i.hsn_code
+         FROM   sales_invoice_lines sil
+         JOIN   items i ON i.id = sil.item_id
+         WHERE  sil.journal_entry_id = $1
+         ORDER  BY sil.id`,
+        [req.params.id]
+      );
+      invoiceLines = invLinesRes.rows;
+    } else if (entry.voucher_type === "Purchase") {
+      const invLinesRes = await pool.query(
+        `SELECT pil.*, i.name AS item_name, i.unit, i.hsn_code
+         FROM   purchase_invoice_lines pil
+         JOIN   items i ON i.id = pil.item_id
+         WHERE  pil.journal_entry_id = $1
+         ORDER  BY pil.id`,
+        [req.params.id]
+      );
+      invoiceLines = invLinesRes.rows;
+    }
+
+    res.json({
+      entry,
+      lines: linesRes.rows,
+      invoice_lines: invoiceLines,
+      party: partyLine ? {
+        id: partyLine.account_id,
+        name: partyLine.account_name,
+        gst_number: partyLine.gst_number,
+        address: partyLine.address,
+        phone: partyLine.phone,
+      } : null,
+    });
   } catch (err) { next(err); }
 });
+
+// ─── PUT /api/transactions/sale/:id/transporter ──────────────────────────────
+// Allows attaching or updating transporter / vehicle details on a saved sale
+router.put("/sale/:id/transporter", requireAuth("admin", "office", "billing"), async (req, res, next) => {
+  try {
+    const { transporter_id, vehicle_number, lr_number } = req.body;
+    const { rows } = await pool.query(
+      `UPDATE journal_entries SET
+         transporter_id = COALESCE($1, transporter_id),
+         vehicle_number = COALESCE($2, vehicle_number),
+         lr_number      = COALESCE($3, lr_number)
+       WHERE id = $4 AND voucher_type = 'Sale'
+       RETURNING id, transporter_id, vehicle_number, lr_number`,
+      [transporter_id || null, vehicle_number || null, lr_number || null, req.params.id]
+    );
+
+    if (!rows.length) return res.status(404).json({ error: "Sale invoice not found." });
+    res.json(rows[0]);
+  } catch (err) { next(err); }
+});
+
+// ─── POST /api/transactions/sale/:id/einvoice ────────────────────────────────
+// Generates E-Invoice (IRN) for a saved sale invoice
+router.post("/sale/:id/einvoice", requireAuth("admin", "office", "billing"), async (req, res, next) => {
+  try {
+    const entryRes = await pool.query(
+      "SELECT * FROM journal_entries WHERE id = $1 AND voucher_type = 'Sale'",
+      [req.params.id]
+    );
+    if (!entryRes.rows.length) {
+      return res.status(404).json({ error: "Sale invoice not found." });
+    }
+
+    const invoice = entryRes.rows[0];
+
+    if (invoice.irn && invoice.irn_status === "GENERATED") {
+      return res.json({
+        message: "E-Invoice (IRN) already generated for this invoice.",
+        irn: invoice.irn,
+        ack_no: invoice.ack_no,
+        ack_date: invoice.ack_date,
+        irn_status: invoice.irn_status,
+        irn_generated_at: invoice.irn_generated_at,
+      });
+    }
+
+    // Call GST API service (mock or live)
+    const irnResult = await gstApiService.generateEInvoice(invoice);
+
+    // Save returned IRN details to database
+    const updateRes = await pool.query(
+      `UPDATE journal_entries SET
+         irn              = $1,
+         ack_no           = $2,
+         ack_date         = $3,
+         irn_status       = $4,
+         irn_generated_at = $5
+       WHERE id = $6
+       RETURNING id, irn, ack_no, ack_date, irn_status, irn_generated_at`,
+      [
+        irnResult.irn,
+        irnResult.ack_no,
+        irnResult.ack_date,
+        irnResult.status || "GENERATED",
+        irnResult.ack_date,
+        invoice.id,
+      ]
+    );
+
+    res.json({
+      success: true,
+      message: "E-Invoice (IRN) generated successfully.",
+      ...updateRes.rows[0],
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message || "Failed to generate E-Invoice." });
+  }
+});
+
+// ─── POST /api/transactions/sale/:id/ewaybill ────────────────────────────────
+// Generates E-Way Bill for a saved sale invoice
+router.post("/sale/:id/ewaybill", requireAuth("admin", "office", "billing"), async (req, res, next) => {
+  try {
+    const entryRes = await pool.query(
+      `SELECT je.*, t.name AS transporter_name, t.vehicle_number AS transporter_default_vehicle
+       FROM   journal_entries je
+       LEFT   JOIN transporters t ON t.id = je.transporter_id
+       WHERE  je.id = $1 AND je.voucher_type = 'Sale'`,
+      [req.params.id]
+    );
+
+    if (!entryRes.rows.length) {
+      return res.status(404).json({ error: "Sale invoice not found." });
+    }
+
+    const invoice = entryRes.rows[0];
+
+    // Determine vehicle number: entry vehicle_number takes precedence, fallback to transporter default
+    const vehicleNumber = (invoice.vehicle_number || invoice.transporter_default_vehicle || "").trim();
+
+    // Mandatory Transporter Vehicle Number check (Business rule validation)
+    if (!vehicleNumber) {
+      return res.status(400).json({
+        error: "Vehicle number is required to generate E-Way Bill. Please update transporter details.",
+      });
+    }
+
+    if (invoice.eway_bill_no && invoice.eway_bill_status === "GENERATED") {
+      return res.json({
+        message: "E-Way Bill already generated for this invoice.",
+        eway_bill_no: invoice.eway_bill_no,
+        eway_bill_status: invoice.eway_bill_status,
+        eway_bill_generated_at: invoice.eway_bill_generated_at,
+        eway_bill_valid_until: invoice.eway_bill_valid_until,
+      });
+    }
+
+    // Call GST API service (mock or live)
+    const ewayResult = await gstApiService.generateEWayBill({
+      ...invoice,
+      vehicle_number: vehicleNumber,
+    });
+
+    // Save returned E-Way Bill details to database
+    const updateRes = await pool.query(
+      `UPDATE journal_entries SET
+         eway_bill_no           = $1,
+         eway_bill_status        = $2,
+         eway_bill_generated_at = $3,
+         eway_bill_valid_until  = $4,
+         vehicle_number         = COALESCE(vehicle_number, $5)
+       WHERE id = $6
+       RETURNING id, eway_bill_no, eway_bill_status, eway_bill_generated_at, eway_bill_valid_until, vehicle_number`,
+      [
+        ewayResult.eway_bill_no,
+        ewayResult.status || "GENERATED",
+        ewayResult.eway_bill_generated_at,
+        ewayResult.eway_bill_valid_until,
+        vehicleNumber,
+        invoice.id,
+      ]
+    );
+
+    res.json({
+      success: true,
+      message: "E-Way Bill generated successfully.",
+      ...updateRes.rows[0],
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message || "Failed to generate E-Way Bill." });
+  }
+});
+
 
 // ─── POST /api/transactions/receipt ───────────────────────────────────────────────────────────────
 /**
