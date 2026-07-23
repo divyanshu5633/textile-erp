@@ -24,6 +24,8 @@ import {
   ArrowUpCircle,
   UserCheck,
   Receipt,
+  Tag,
+  Truck,
 } from 'lucide-react';
 
 export const Layout = () => {
@@ -76,6 +78,14 @@ export const Layout = () => {
         <NavLink to="/agents" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
           <UserCheck size={18} />
           <span>Agent Master</span>
+        </NavLink>
+        <NavLink to="/masters/party-rates" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <Tag size={18} />
+          <span>Party-wise Rates</span>
+        </NavLink>
+        <NavLink to="/masters/transporters" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <Truck size={18} />
+          <span>Transporter Master</span>
         </NavLink>
 
         <div className="nav-section-title">Inventory &amp; Production</div>

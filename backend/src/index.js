@@ -28,6 +28,8 @@ const inventoryRoutes    = require("./routes/inventory");
 const ordersRoutes       = require("./routes/orders");
 const advancesRoutes     = require("./routes/advances");
 const agentsRoutes       = require("./routes/agents");
+const partyRatesRoutes   = require("./routes/party_rates");
+const transporterRoutes  = require("./routes/transporters");
 
 const app  = express();
 const PORT = process.env.PORT || 3000;
@@ -55,7 +57,9 @@ app.use("/api/dashboard",    dashboardRoutes);
 app.use("/api/inventory",    inventoryRoutes);
 app.use("/api/orders",       ordersRoutes);
 app.use("/api/advances",     advancesRoutes);
-app.use("/api/agents",       agentsRoutes);
+app.use("/api/agents",        agentsRoutes);
+app.use("/api/party-rates",   partyRatesRoutes);
+app.use("/api/transporters",  transporterRoutes);
 
 // Top-level aliases for groups
 app.use("/api/account-groups", (req, res, next) => { req.url = "/account-groups" + (req.url === "/" ? "" : req.url); accountRoutes(req, res, next); });

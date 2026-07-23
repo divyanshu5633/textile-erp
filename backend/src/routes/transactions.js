@@ -255,45 +255,73 @@ async function updatePurchaseOrderStatus(client, purchaseOrderId) {
  *   party_id:          <account_id of supplier>,
  *   purchase_order_id: <optional PO ID>,
  *   lines: [
- *     { item_id, qty, rate, sgst_rate, cgst_rate, igst_rate }
+ *     { item_id, qty, rate,
+ *       discount_pct, discount_amt, freight,   // NEW
+ *       tcs_rate,                              // NEW
+ *       sgst_rate, cgst_rate, igst_rate }
  *   ]
  * }
  *
- * Totals are calculated server-side to prevent tampering.
+ * Line amount formula:
+ *   taxable = (qty × rate) × (1 - disc_pct/100) - disc_amt + freight
+ *   gst     = taxable × (sgst + cgst + igst) / 100
+ *   tcs     = (taxable + gst) × tcs_rate / 100
+ *   total   = taxable + gst + tcs
  */
 router.post("/purchase", requireAuth("admin", "office", "billing"), async (req, res, next) => {
   const client = await pool.connect();
   try {
-    const { entry_date, voucher_no, narration, party_id, lines, purchase_order_id } = req.body;
+    const { entry_date, voucher_no, narration, party_id, lines, purchase_order_id, bill_type } = req.body;
 
     if (!entry_date || !voucher_no || !party_id || !Array.isArray(lines) || !lines.length) {
       return res.status(400).json({ error: "entry_date, voucher_no, party_id, and lines[] are required." });
     }
 
     // ── Compute totals ──────────────────────────────────────────────────────
-    let subtotal   = 0;
+    const round4 = (n) => Math.round(n * 10000) / 10000;
+    let subtotal   = 0;  // sum of taxable amounts
     let totalSGST  = 0;
     let totalCGST  = 0;
     let totalIGST  = 0;
+    let totalTCS   = 0;
 
-    for (const line of lines) {
-      const lineAmt  = parseFloat(line.qty || 0) * parseFloat(line.rate || 0);
-      const sgstAmt  = lineAmt * (parseFloat(line.sgst_rate || 0) / 100);
-      const cgstAmt  = lineAmt * (parseFloat(line.cgst_rate || 0) / 100);
-      const igstAmt  = lineAmt * (parseFloat(line.igst_rate || 0) / 100);
+    const computedLines = lines.map(line => {
+      const qty         = parseFloat(line.qty          || 0);
+      const rate        = parseFloat(line.rate         || 0);
+      const disc_pct    = parseFloat(line.discount_pct || 0);
+      const disc_amt    = parseFloat(line.discount_amt || 0);
+      const freight     = parseFloat(line.freight      || 0);
+      const tcs_rate    = parseFloat(line.tcs_rate     || 0);
+      const sgst_rate   = parseFloat(line.sgst_rate    || 0);
+      const cgst_rate   = parseFloat(line.cgst_rate    || 0);
+      const igst_rate   = parseFloat(line.igst_rate    || 0);
 
-      subtotal  += lineAmt;
-      totalSGST += sgstAmt;
-      totalCGST += cgstAmt;
-      totalIGST += igstAmt;
-    }
+      const base        = qty * rate;
+      const taxable     = round4(base * (1 - disc_pct / 100) - disc_amt + freight);
+      const sgst_amt    = round4(taxable * sgst_rate  / 100);
+      const cgst_amt    = round4(taxable * cgst_rate  / 100);
+      const igst_amt    = round4(taxable * igst_rate  / 100);
+      const gstAmt      = sgst_amt + cgst_amt + igst_amt;
+      const tcs_amt     = round4((taxable + gstAmt) * tcs_rate / 100);
+      const line_total  = round4(taxable + gstAmt + tcs_amt);
 
-    const round4 = (n) => Math.round(n * 10000) / 10000;
-    subtotal  = round4(subtotal);
-    totalSGST = round4(totalSGST);
-    totalCGST = round4(totalCGST);
-    totalIGST = round4(totalIGST);
-    const grandTotal = round4(subtotal + totalSGST + totalCGST + totalIGST);
+      subtotal   += taxable;
+      totalSGST  += sgst_amt;
+      totalCGST  += cgst_amt;
+      totalIGST  += igst_amt;
+      totalTCS   += tcs_amt;
+
+      return { ...line, qty, rate, disc_pct, disc_amt, freight, tcs_rate,
+                        sgst_rate, cgst_rate, igst_rate,
+                        taxable, sgst_amt, cgst_amt, igst_amt, tcs_amt, line_total };
+    });
+
+    subtotal   = round4(subtotal);
+    totalSGST  = round4(totalSGST);
+    totalCGST  = round4(totalCGST);
+    totalIGST  = round4(totalIGST);
+    totalTCS   = round4(totalTCS);
+    const grandTotal = round4(subtotal + totalSGST + totalCGST + totalIGST + totalTCS);
 
     // ── Resolve ledger accounts ─────────────────────────────────────────────
     await client.query("BEGIN");
@@ -320,8 +348,14 @@ router.post("/purchase", requireAuth("admin", "office", "billing"), async (req, 
       const igstAccId = await findOrCreateSystemAccount(client, "Input IGST", "Current Assets");
       journalLines.push({ account_id: igstAccId, debit_amount: totalIGST, credit_amount: 0 });
     }
+    // TCS: Dr. TCS Receivable (we collected it from supplier? — actually on Purchase
+    // the supplier collects TCS from us; Dr. TCS Receivable, Cr. Party is handled via grandTotal)
+    if (totalTCS > 0) {
+      const tcsAccId = await findOrCreateSystemAccount(client, "TCS Receivable", "Current Assets");
+      journalLines.push({ account_id: tcsAccId, debit_amount: totalTCS, credit_amount: 0 });
+    }
 
-    // Cr. Party (Sundry Creditor)
+    // Cr. Party (Sundry Creditor) — full amount incl. GST + TCS
     journalLines.push({ account_id: party_id, debit_amount: 0, credit_amount: grandTotal });
 
     const result = await postJournal(
@@ -334,20 +368,41 @@ router.post("/purchase", requireAuth("admin", "office", "billing"), async (req, 
         created_by:         req.user?.name || "system",
         created_by_user_id: req.user?.sub || null,
         purchase_order_id:  purchase_order_id || null,
+        bill_type:          bill_type || "Input Goods",
       },
       journalLines
     );
 
+    // Write purchase_invoice_lines
+    for (const line of computedLines) {
+      await client.query(
+        `INSERT INTO purchase_invoice_lines
+           (journal_entry_id, item_id, qty, rate,
+            discount_pct, discount_amt, freight, tcs_rate,
+            sgst_rate, cgst_rate, igst_rate,
+            taxable_amt, sgst_amt, cgst_amt, igst_amt, tcs_amt, line_total)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+        [
+          result.journalEntryId,
+          line.item_id,
+          line.qty, line.rate,
+          line.disc_pct, line.disc_amt, line.freight, line.tcs_rate,
+          line.sgst_rate, line.cgst_rate, line.igst_rate,
+          line.taxable, line.sgst_amt, line.cgst_amt, line.igst_amt, line.tcs_amt, line.line_total,
+        ]
+      );
+    }
+
     // Write stock_movements (purchase = stock in)
-    for (const line of lines) {
-      if (line.item_id && parseFloat(line.qty || 0) > 0) {
+    for (const line of computedLines) {
+      if (line.item_id && line.qty > 0) {
         await client.query(
           `INSERT INTO stock_movements
              (item_id, movement_type, qty, reference_voucher_id, department_id, entry_date, narration, created_by)
            VALUES ($1, 'purchase', $2, $3, $4, $5, $6, $7)`,
           [
             line.item_id,
-            parseFloat(line.qty),
+            line.qty,
             result.journalEntryId,
             req.body.department_id || null,
             entry_date,
@@ -368,6 +423,7 @@ router.post("/purchase", requireAuth("admin", "office", "billing"), async (req, 
       journal_entry_id: result.journalEntryId,
       subtotal,
       gst: { sgst: totalSGST, cgst: totalCGST, igst: totalIGST },
+      tcs: totalTCS,
       grand_total: grandTotal,
       lines: result.lines,
     });
@@ -382,40 +438,71 @@ router.post("/purchase", requireAuth("admin", "office", "billing"), async (req, 
   }
 });
 
+
 // ─── POST /api/transactions/sale ─────────────────────────────────────────────
 /**
- * Credit Sale: Dr. Party (Sundry Debtor), Cr. Sales + GST Payable
+ * Credit Sale: Dr. Party (Sundry Debtor), Cr. Sales + GST Payable [+ Cr. TCS Payable]
  * Optionally accepts:
  *   agent_id:      link to agent for commission tracking
  *   sale_order_id: link to sale order; triggers auto-adjustment of outstanding advances
+ *
+ * Line amount formula:
+ *   taxable = (qty × rate) × (1 - disc_pct/100) - disc_amt + freight
+ *   gst     = taxable × (sgst + cgst + igst) / 100
+ *   tcs     = (taxable + gst) × tcs_rate / 100   [collected from buyer, added to their Dr.]
  */
 router.post("/sale", requireAuth("admin", "office", "billing"), async (req, res, next) => {
   const client = await pool.connect();
   try {
     const { entry_date, voucher_no, narration, party_id, lines,
-            agent_id, sale_order_id } = req.body;
+            agent_id, sale_order_id,
+            transporter_id, vehicle_number, lr_number } = req.body;
 
     if (!entry_date || !voucher_no || !party_id || !Array.isArray(lines) || !lines.length) {
       return res.status(400).json({ error: "entry_date, voucher_no, party_id, and lines[] are required." });
     }
 
     // ── Compute totals ──────────────────────────────────────────────────────
-    let subtotal  = 0, totalSGST = 0, totalCGST = 0, totalIGST = 0;
-
-    for (const line of lines) {
-      const lineAmt = parseFloat(line.qty || 0) * parseFloat(line.rate || 0);
-      subtotal  += lineAmt;
-      totalSGST += lineAmt * (parseFloat(line.sgst_rate || 0) / 100);
-      totalCGST += lineAmt * (parseFloat(line.cgst_rate || 0) / 100);
-      totalIGST += lineAmt * (parseFloat(line.igst_rate || 0) / 100);
-    }
-
     const round4 = (n) => Math.round(n * 10000) / 10000;
-    subtotal  = round4(subtotal);
-    totalSGST = round4(totalSGST);
-    totalCGST = round4(totalCGST);
-    totalIGST = round4(totalIGST);
-    const grandTotal = round4(subtotal + totalSGST + totalCGST + totalIGST);
+    let subtotal  = 0, totalSGST = 0, totalCGST = 0, totalIGST = 0, totalTCS = 0;
+
+    const computedLines = lines.map(line => {
+      const qty         = parseFloat(line.qty          || 0);
+      const rate        = parseFloat(line.rate         || 0);
+      const disc_pct    = parseFloat(line.discount_pct || 0);
+      const disc_amt    = parseFloat(line.discount_amt || 0);
+      const freight     = parseFloat(line.freight      || 0);
+      const tcs_rate    = parseFloat(line.tcs_rate     || 0);
+      const sgst_rate   = parseFloat(line.sgst_rate    || 0);
+      const cgst_rate   = parseFloat(line.cgst_rate    || 0);
+      const igst_rate   = parseFloat(line.igst_rate    || 0);
+
+      const base        = qty * rate;
+      const taxable     = round4(base * (1 - disc_pct / 100) - disc_amt + freight);
+      const sgst_amt    = round4(taxable * sgst_rate  / 100);
+      const cgst_amt    = round4(taxable * cgst_rate  / 100);
+      const igst_amt    = round4(taxable * igst_rate  / 100);
+      const gstAmt      = sgst_amt + cgst_amt + igst_amt;
+      const tcs_amt     = round4((taxable + gstAmt) * tcs_rate / 100);
+      const line_total  = round4(taxable + gstAmt + tcs_amt);
+
+      subtotal  += taxable;
+      totalSGST += sgst_amt;
+      totalCGST += cgst_amt;
+      totalIGST += igst_amt;
+      totalTCS  += tcs_amt;
+
+      return { ...line, qty, rate, disc_pct, disc_amt, freight, tcs_rate,
+                        sgst_rate, cgst_rate, igst_rate,
+                        taxable, sgst_amt, cgst_amt, igst_amt, tcs_amt, line_total };
+    });
+
+    subtotal   = round4(subtotal);
+    totalSGST  = round4(totalSGST);
+    totalCGST  = round4(totalCGST);
+    totalIGST  = round4(totalIGST);
+    totalTCS   = round4(totalTCS);
+    const grandTotal = round4(subtotal + totalSGST + totalCGST + totalIGST + totalTCS);
 
     // ── Build journal lines ─────────────────────────────────────────────────
     await client.query("BEGIN");
@@ -424,10 +511,10 @@ router.post("/sale", requireAuth("admin", "office", "billing"), async (req, res,
       client, "Sales Account", "Sales Accounts"
     );
 
-    // Dr. Party (full amount incl. GST)
+    // Dr. Party (full amount incl. GST + TCS)
     const journalLines = [
       { account_id: party_id, debit_amount: grandTotal, credit_amount: 0 },
-      // Cr. Sales (net amount)
+      // Cr. Sales (net taxable amount)
       { account_id: salesAccId, debit_amount: 0, credit_amount: subtotal },
     ];
 
@@ -444,6 +531,11 @@ router.post("/sale", requireAuth("admin", "office", "billing"), async (req, res,
       const igstAccId = await findOrCreateSystemAccount(client, "Output IGST Payable", "Current Liabilities");
       journalLines.push({ account_id: igstAccId, debit_amount: 0, credit_amount: totalIGST });
     }
+    // Cr. TCS Payable (collected from buyer, to be remitted to govt)
+    if (totalTCS > 0) {
+      const tcsAccId = await findOrCreateSystemAccount(client, "TCS Payable", "Current Liabilities");
+      journalLines.push({ account_id: tcsAccId, debit_amount: 0, credit_amount: totalTCS });
+    }
 
     const result = await postJournal(
       client,
@@ -454,22 +546,45 @@ router.post("/sale", requireAuth("admin", "office", "billing"), async (req, res,
         narration:          narration || `Credit sale — ${voucher_no}`,
         created_by:         req.user?.name || "system",
         created_by_user_id: req.user?.sub || null,
-        agent_id:           agent_id    || null,
+        agent_id:           agent_id      || null,
         sale_order_id:      sale_order_id || null,
+        transporter_id:     transporter_id || null,
+        vehicle_number:     vehicle_number || null,
+        lr_number:          lr_number      || null,
       },
       journalLines
     );
 
+    // Write sales_invoice_lines
+    for (const line of computedLines) {
+      await client.query(
+        `INSERT INTO sales_invoice_lines
+           (journal_entry_id, item_id, qty, rate,
+            discount_pct, discount_amt, freight, tcs_rate,
+            sgst_rate, cgst_rate, igst_rate,
+            taxable_amt, sgst_amt, cgst_amt, igst_amt, tcs_amt, line_total)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+        [
+          result.journalEntryId,
+          line.item_id,
+          line.qty, line.rate,
+          line.disc_pct, line.disc_amt, line.freight, line.tcs_rate,
+          line.sgst_rate, line.cgst_rate, line.igst_rate,
+          line.taxable, line.sgst_amt, line.cgst_amt, line.igst_amt, line.tcs_amt, line.line_total,
+        ]
+      );
+    }
+
     // Write stock_movements (sale = stock out)
-    for (const line of lines) {
-      if (line.item_id && parseFloat(line.qty || 0) > 0) {
+    for (const line of computedLines) {
+      if (line.item_id && line.qty > 0) {
         await client.query(
           `INSERT INTO stock_movements
              (item_id, movement_type, qty, reference_voucher_id, department_id, entry_date, narration, created_by)
            VALUES ($1, 'sale', $2, $3, $4, $5, $6, $7)`,
           [
             line.item_id,
-            parseFloat(line.qty),
+            line.qty,
             result.journalEntryId,
             req.body.department_id || null,
             entry_date,
@@ -527,6 +642,7 @@ router.post("/sale", requireAuth("admin", "office", "billing"), async (req, res,
       journal_entry_id: result.journalEntryId,
       subtotal,
       gst: { sgst: totalSGST, cgst: totalCGST, igst: totalIGST },
+      tcs:              totalTCS,
       grand_total:      grandTotal,
       advance_applied:  _r4(totalAdvanceApplied),
       net_receivable:   _r4(grandTotal - totalAdvanceApplied),
@@ -542,6 +658,7 @@ router.post("/sale", requireAuth("admin", "office", "billing"), async (req, res,
     client.release();
   }
 });
+
 
 // ─── GET /api/transactions ────────────────────────────────────────────────────
 router.get("/", requireAuth(), async (req, res, next) => {

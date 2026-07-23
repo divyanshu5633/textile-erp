@@ -97,6 +97,55 @@ router.get("/", requireAuth(), async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// ── GET /api/accounts/:id/credit-status ──────────────────────────────────────
+// Returns: { credit_limit, outstanding_balance, available_credit }
+// Outstanding = opening_balance + Σ Dr journal lines - Σ Cr journal lines
+// (positive = party owes us money, i.e. Sundry Debtor side)
+router.get("/:id/credit-status", requireAuth(), async (req, res, next) => {
+  try {
+    const partyId = req.params.id;
+
+    const accRes = await pool.query(
+      `SELECT a.id, a.name,
+              a.credit_limit::float,
+              a.opening_balance::float,
+              a.opening_balance_type
+       FROM   accounts a WHERE a.id = $1`,
+      [partyId]
+    );
+    if (!accRes.rows.length) return res.status(404).json({ error: "Account not found." });
+
+    const acc = accRes.rows[0];
+
+    // Compute current outstanding (debit balance = amount party owes us)
+    const sumRes = await pool.query(
+      `SELECT COALESCE(SUM(jl.debit_amount),  0)::float AS total_dr,
+              COALESCE(SUM(jl.credit_amount), 0)::float AS total_cr
+       FROM   journal_lines  jl
+       JOIN   journal_entries je ON je.id = jl.journal_entry_id
+       WHERE  jl.account_id = $1`,
+      [partyId]
+    );
+
+    const openingSigned = acc.opening_balance_type === "Dr"
+      ? acc.opening_balance : -acc.opening_balance;
+    const outstanding = Math.round(
+      (openingSigned + sumRes.rows[0].total_dr - sumRes.rows[0].total_cr) * 100
+    ) / 100;   // positive = Dr (debtor owes us)
+
+    const creditLimit = acc.credit_limit || 0;
+
+    res.json({
+      party_id:            acc.id,
+      party_name:          acc.name,
+      credit_limit:        creditLimit,
+      has_limit:           creditLimit > 0,
+      outstanding_balance: outstanding,   // positive = customer owes us
+      available_credit:    creditLimit > 0 ? Math.max(0, creditLimit - outstanding) : null,
+    });
+  } catch (err) { next(err); }
+});
+
 // ── GET /api/accounts/:id/ledger ─────────────────────────────────────────────
 router.get("/:id/ledger", requireAuth(), async (req, res, next) => {
   try {

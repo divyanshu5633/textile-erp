@@ -33,6 +33,8 @@ import { SaleOrderPage } from './pages/SaleOrderPage';
 import { PurchaseOrderPage } from './pages/PurchaseOrderPage';
 import { AdvanceEntryPage } from './pages/AdvanceEntryPage';
 import { AgentListPage } from './pages/AgentListPage';
+import { PartyRatePage } from './pages/PartyRatePage';
+import { TransporterListPage } from './pages/TransporterListPage';
 
 export function App() {
   return (
@@ -87,6 +89,12 @@ export function App() {
 
             {/* Agents */}
             <Route path="agents" element={<AgentListPage />} />
+
+            {/* Masters — Party-wise Rates */}
+            <Route path="masters/party-rates" element={<PartyRatePage />} />
+
+            {/* Masters — Transporters */}
+            <Route path="masters/transporters" element={<TransporterListPage />} />
 
             {/* Reports */}
             <Route path="reports/trial-balance" element={<TrialBalancePage />} />
