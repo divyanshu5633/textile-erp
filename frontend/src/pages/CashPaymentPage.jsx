@@ -9,40 +9,51 @@ import {
 
 const ROUND2 = (n) => Math.round(n * 100) / 100;
 
+const focusById = (id, delay = 0) => {
+  setTimeout(() => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.focus();
+      if (typeof el.select === 'function' && el.type !== 'date') el.select();
+    }
+  }, delay);
+};
+
+const onEnter = (nextId, submitFn) => (e) => {
+  if (e.key !== 'Enter') return;
+  if (e.target.tagName === 'TEXTAREA' && !e.ctrlKey && !e.metaKey) return;
+  e.preventDefault();
+  if (nextId) focusById(nextId);
+  else if (submitFn) submitFn();
+};
+
 export const CashPaymentPage = () => {
   const navigate = useNavigate();
 
-  // Form state
-  const [entryDate, setEntryDate]             = useState(new Date().toISOString().slice(0, 10));
-  const [voucherNo, setVoucherNo]             = useState('');
-  const [narration, setNarration]             = useState('');
-  const [cashBankAccount, setCashBankAccount] = useState(null);
-  const [party, setParty]                     = useState(null);
+  const [entryDate, setEntryDate]           = useState(new Date().toISOString().slice(0, 10));
+  const [voucherNo, setVoucherNo]           = useState('');
+  const [narration, setNarration]           = useState('');
+  const [cashAccount, setCashAccount]       = useState(null);
+  const [party, setParty]                   = useState(null);
 
-  // Bills
-  const [bills, setBills]                     = useState([]);
-  const [billsLoading, setBillsLoading]       = useState(false);
-  const [selectedBills, setSelectedBills]     = useState({}); // { billId: allocatedAmount }
+  const [bills, setBills]                   = useState([]);
+  const [billsLoading, setBillsLoading]     = useState(false);
+  const [selectedBills, setSelectedBills]     = useState({});
 
-  // Amount
-  const [amount, setAmount]                   = useState('');
+  const [amount, setAmount]                 = useState('');
 
-  // Submission
-  const [saving, setSaving]                   = useState(false);
-  const [error, setError]                     = useState('');
-  const [success, setSuccess]                 = useState('');
+  const [saving, setSaving]                 = useState(false);
+  const [error, setError]                   = useState('');
+  const [success, setSuccess]               = useState('');
 
-  // ── Auto-load voucher number ──────────────────────────────────────────────
   useEffect(() => {
     api.get('/transactions/next-voucher-no', { params: { voucher_type: 'Payment' } })
-      .then((r) => setVoucherNo(r.data.next_voucher_no))
-      .catch(() => {});
+      .then((r) => setVoucherNo(r.data.next_voucher_no || 'CP-0001'))
+      .catch(() => setVoucherNo(`CP-${Date.now().toString().slice(-4)}`));
   }, []);
 
-  // ── Fetch open bills when party changes ──────────────────────────────────
   useEffect(() => {
     if (!party) { setBills([]); setSelectedBills({}); return; }
-
     setBillsLoading(true);
     api.get('/transactions/open-bills', { params: { party_id: party.id, type: 'creditor' } })
       .then((r) => { setBills(r.data); setSelectedBills({}); })
@@ -50,7 +61,6 @@ export const CashPaymentPage = () => {
       .finally(() => setBillsLoading(false));
   }, [party]);
 
-  // ── Computed totals ───────────────────────────────────────────────────────
   const allocTotal = Object.values(selectedBills).reduce((s, v) => s + (parseFloat(v) || 0), 0);
 
   const handleBillToggle = (bill) => {
@@ -71,12 +81,11 @@ export const CashPaymentPage = () => {
   const fillFromBills = () => setAmount(String(ROUND2(allocTotal)));
 
   const handleSubmit = async (e) => {
-    e.preventDefault();
-    setError('');
-    setSuccess('');
+    if (e && e.preventDefault) e.preventDefault();
+    setError(''); setSuccess('');
 
-    if (!cashBankAccount) return setError('Please select a Cash/Bank account.');
-    if (!party)           return setError('Please select a party.');
+    if (!cashAccount) return setError('Please select a Cash in Hand account.');
+    if (!party)       return setError('Please select a party.');
     const amt = parseFloat(amount);
     if (!amt || amt <= 0) return setError('Amount must be positive.');
 
@@ -94,16 +103,18 @@ export const CashPaymentPage = () => {
       await api.post('/transactions/payment', {
         entry_date:           entryDate,
         voucher_no:           voucherNo,
+        voucher_type:         'Cash Payment',
+        mode:                 'cash',
         narration,
-        cash_bank_account_id: cashBankAccount.id,
+        cash_bank_account_id: cashAccount.id,
         party_id:             party.id,
         amount:               amt,
         allocations,
       });
-      setSuccess(`Payment ${voucherNo} posted successfully!`);
+      setSuccess(`Cash Payment ${voucherNo} posted successfully!`);
       setTimeout(() => navigate('/reports/outstanding'), 1500);
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to post payment.');
+      setError(err.response?.data?.error || 'Failed to post cash payment.');
     } finally {
       setSaving(false);
     }
@@ -116,7 +127,6 @@ export const CashPaymentPage = () => {
 
   return (
     <div style={{ maxWidth: '900px' }}>
-      {/* Header */}
       <div style={{ marginBottom: '1.5rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.25rem' }}>
           <div style={{
@@ -126,10 +136,13 @@ export const CashPaymentPage = () => {
           }}>
             <CreditCard size={20} style={{ color: '#fff' }} />
           </div>
-          <h1 style={{ fontSize: '1.6rem', fontWeight: 700 }}>Cash / Bank Payment</h1>
+          <h1 style={{ fontSize: '1.6rem', fontWeight: 700 }}>Cash Payment</h1>
+          <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginLeft: '0.5rem' }}>
+            Cash Book · Cash-in-Hand only
+          </span>
         </div>
         <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginLeft: '3.25rem' }}>
-          Record money paid to a party — selectively settle outstanding bills
+          Record physical cash paid to a supplier or creditor
         </p>
       </div>
 
@@ -145,10 +158,9 @@ export const CashPaymentPage = () => {
       )}
 
       <form onSubmit={handleSubmit}>
-        {/* ─ Voucher Details ─ */}
         <div className="glass-panel" style={{ padding: '1.5rem', marginBottom: '1rem' }}>
           <h3 style={{ fontSize: '0.85rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-muted)', marginBottom: '1rem' }}>
-            Voucher Details
+            Cash Voucher Details
           </h3>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
             <div className="form-group">
@@ -156,32 +168,53 @@ export const CashPaymentPage = () => {
                 <CalendarDays size={14} style={{ display: 'inline', marginRight: '0.3rem' }} />
                 Payment Date <span style={{ color: 'var(--danger)' }}>*</span>
               </label>
-              <input type="date" className="form-input" value={entryDate} onChange={(e) => setEntryDate(e.target.value)} required />
+              <input
+                id="pmt-date"
+                type="date"
+                className="form-input"
+                value={entryDate}
+                onChange={(e) => setEntryDate(e.target.value)}
+                onKeyDown={onEnter('pmt-voucher-no')}
+                required
+              />
             </div>
             <div className="form-group">
               <label className="form-label">Voucher No. <span style={{ color: 'var(--danger)' }}>*</span></label>
-              <input type="text" className="form-input" value={voucherNo} onChange={(e) => setVoucherNo(e.target.value)} required placeholder="PMT-0001" />
+              <input
+                id="pmt-voucher-no"
+                type="text"
+                className="form-input"
+                value={voucherNo}
+                onChange={(e) => setVoucherNo(e.target.value)}
+                onKeyDown={onEnter('cash-account')}
+                required
+                placeholder="CP-0001"
+              />
             </div>
           </div>
 
+          {/* Cash-only Account Select */}
           <SearchSelect
-            id="cash-bank-account"
-            label="Cash / Bank Account (paying from)"
+            id="cash-account"
+            label="Cash Account (paying cash from) *"
             endpoint="/accounts/cash-bank"
-            value={cashBankAccount}
-            onChange={setCashBankAccount}
-            placeholder="Select Cash in Hand or Bank Account..."
-            getOptionSubtext={(opt) => opt.group_name}
+            queryParams={{ type: 'cash' }}
+            value={cashAccount}
+            onChange={setCashAccount}
+            onAfterSelect={() => focusById('pmt-party-select')}
+            placeholder="Select Cash in Hand account..."
+            getOptionSubtext={(opt) => `[${opt.group_name}]`}
             required
           />
 
           <SearchSelect
-            id="party-select"
-            label="Party (Creditor — who we are paying)"
+            id="pmt-party-select"
+            label="Party (Creditor — who we paid cash) *"
             endpoint="/accounts"
             queryParams={{ is_party: 'true' }}
             value={party}
             onChange={(p) => { setParty(p); setSelectedBills({}); }}
+            onAfterSelect={() => focusById('pmt-narration')}
             placeholder="Search party..."
             getOptionSubtext={(opt) => opt.group_name}
             required
@@ -189,11 +222,19 @@ export const CashPaymentPage = () => {
 
           <div className="form-group">
             <label className="form-label">Narration</label>
-            <input type="text" className="form-input" value={narration} onChange={(e) => setNarration(e.target.value)} placeholder="e.g. Payment by RTGS against bills..." />
+            <input
+              id="pmt-narration"
+              type="text"
+              className="form-input"
+              value={narration}
+              onChange={(e) => setNarration(e.target.value)}
+              onKeyDown={onEnter('pmt-amount')}
+              placeholder="e.g. Cash payment made at office..."
+            />
           </div>
         </div>
 
-        {/* ─ Open Bills ─ */}
+        {/* Open Bills */}
         {party && (
           <div className="glass-panel" style={{ padding: '1.5rem', marginBottom: '1rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
@@ -236,7 +277,6 @@ export const CashPaymentPage = () => {
                           borderBottom: '1px solid var(--border-color)',
                           background: isSelected ? 'rgba(245,158,11,0.08)' : 'transparent',
                           cursor: 'pointer',
-                          transition: 'background 0.15s',
                         }}
                         onClick={() => handleBillToggle(bill)}
                       >
@@ -253,12 +293,8 @@ export const CashPaymentPage = () => {
                         <td style={{ padding: '0.5rem 0.75rem', textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
                           {isSelected ? (
                             <input
-                              type="number"
-                              min="0.01"
-                              max={bill.amount_due}
-                              step="0.01"
-                              className="form-input"
-                              style={{ width: '120px', padding: '0.4rem 0.6rem', textAlign: 'right' }}
+                              type="number" min="0.01" max={bill.amount_due} step="0.01"
+                              className="form-input" style={{ width: '120px', padding: '0.4rem 0.6rem', textAlign: 'right' }}
                               value={selectedBills[bill.id] ?? ''}
                               onChange={(e) => handleAllocChange(bill.id, e.target.value)}
                             />
@@ -270,74 +306,44 @@ export const CashPaymentPage = () => {
                     );
                   })}
                 </tbody>
-                {Object.keys(selectedBills).length > 0 && (
-                  <tfoot>
-                    <tr style={{ background: 'rgba(245,158,11,0.1)' }}>
-                      <td colSpan={6} style={{ padding: '0.75rem', fontWeight: 600, textAlign: 'right' }}>Total Allocated:</td>
-                      <td style={{ padding: '0.75rem', textAlign: 'right', fontWeight: 700, color: 'var(--warning)' }}>
-                        {fmtCurrency(allocTotal)}
-                      </td>
-                    </tr>
-                  </tfoot>
-                )}
               </table>
             )}
           </div>
         )}
 
-        {/* ─ Amount & Submit ─ */}
         <div className="glass-panel" style={{ padding: '1.5rem' }}>
           <div style={{ display: 'flex', gap: '1rem', alignItems: 'flex-end' }}>
             <div className="form-group" style={{ flex: 1, marginBottom: 0 }}>
               <label className="form-label" style={{ fontSize: '1rem' }}>
-                Amount Paid <span style={{ color: 'var(--danger)' }}>*</span>
+                Cash Amount Paid <span style={{ color: 'var(--danger)' }}>*</span>
+                <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginLeft: '0.5rem' }}>(Enter to post)</span>
               </label>
               <div style={{ position: 'relative' }}>
                 <span style={{ position: 'absolute', left: '0.9rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', fontSize: '1rem' }}>₹</span>
                 <input
-                  type="number"
-                  min="0.01"
-                  step="0.01"
-                  className="form-input"
+                  id="pmt-amount"
+                  type="number" min="0.01" step="0.01" className="form-input"
                   style={{ paddingLeft: '1.8rem', fontSize: '1.25rem', fontWeight: 700 }}
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
-                  required
-                  placeholder="0.00"
+                  onKeyDown={onEnter(null, handleSubmit)}
+                  required placeholder="0.00"
                 />
               </div>
-              {allocTotal > 0 && Math.abs(allocTotal - parseFloat(amount || 0)) > 0.01 && (
-                <div style={{ fontSize: '0.8rem', color: 'var(--warning)', marginTop: '0.3rem' }}>
-                  ⚠ Allocated total {fmtCurrency(allocTotal)} differs from amount above.
-                  Unallocated portion will be posted on account.
-                </div>
-              )}
             </div>
 
             <div style={{ display: 'flex', gap: '0.75rem' }}>
               <button type="button" className="btn btn-secondary" onClick={() => navigate(-1)}>Cancel</button>
-              <button type="submit" className="btn btn-primary" disabled={saving} style={{ minWidth: '140px', background: 'linear-gradient(135deg, #f59e0b, #d97706)' }}>
-                {saving ? 'Posting...' : '✓ Post Payment'}
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={saving}
+                style={{ minWidth: '140px', background: 'linear-gradient(135deg, #f59e0b, #d97706)' }}
+              >
+                {saving ? 'Posting...' : '✓ Post Cash Payment'}
               </button>
             </div>
           </div>
-
-          {/* Journal preview */}
-          {cashBankAccount && party && parseFloat(amount) > 0 && (
-            <div style={{ marginTop: '1.25rem', padding: '1rem', background: 'rgba(0,0,0,0.2)', borderRadius: '0.5rem', fontSize: '0.85rem' }}>
-              <div style={{ fontWeight: 600, marginBottom: '0.5rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontSize: '0.75rem', letterSpacing: '0.05em' }}>
-                Journal Preview
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.25rem 0', borderBottom: '1px solid var(--border-color)' }}>
-                <span>Dr. {party.name}</span>
-                <span style={{ color: 'var(--success)', fontWeight: 700 }}>{fmtCurrency(parseFloat(amount) || 0)}</span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.25rem 0' }}>
-                <span style={{ paddingLeft: '1rem' }}>Cr. {cashBankAccount.name}</span>
-                <span style={{ color: 'var(--danger)', fontWeight: 700 }}>{fmtCurrency(parseFloat(amount) || 0)}</span>
-              </div>
-            </div>
-          )}
         </div>
       </form>
     </div>

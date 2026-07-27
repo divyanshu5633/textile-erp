@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PackageCheck, Save, AlertCircle, CheckCircle2, Factory, ArrowRight } from 'lucide-react';
+import { SearchSelect } from '../components/SearchSelect';
 import api from '../services/api';
 
 export const ProductionEntryPage = () => {
@@ -190,22 +191,17 @@ export const ProductionEntryPage = () => {
               />
             </div>
 
-            <div className="form-group">
-              <label className="form-label" htmlFor="department">Department / Location</label>
-              <select
-                id="department"
-                className="form-select"
-                value={departmentId}
-                onChange={(e) => setDepartmentId(e.target.value)}
-              >
-                <option value="">-- All / Main --</option>
-                {departments.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <SearchSelect
+              id="department-select"
+              label="Department / Location"
+              endpoint="/inventory/departments"
+              createEndpoint="/inventory/departments"
+              createEntityName="Department"
+              allowCreate
+              value={departments.find(d => String(d.id) === String(departmentId)) || (departmentId ? { id: departmentId, name: '' } : null)}
+              onChange={(dept) => setDepartmentId(dept ? dept.id : '')}
+              placeholder="Select or type to create Department..."
+            />
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '1rem' }}>

@@ -4,7 +4,6 @@ import { useAuth } from '../context/AuthContext';
 import { 
   LayoutDashboard, 
   BookOpen, 
-  Users, 
   Package, 
   ShoppingCart, 
   TrendingUp, 
@@ -18,6 +17,7 @@ import {
   Factory,
   PackageCheck,
   Building2,
+  Landmark,
   Banknote,
   CreditCard,
   ClipboardList,
@@ -55,13 +55,9 @@ export const Layout = () => {
         </NavLink>
 
         <div className="nav-section-title">Masters</div>
-        <NavLink to="/parties" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
-          <Users size={18} />
-          <span>Party Master</span>
-        </NavLink>
         <NavLink to="/accounts" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
           <BookOpen size={18} />
-          <span>Accounts Master</span>
+          <span>Accounts</span>
         </NavLink>
         <NavLink to="/items" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
           <Package size={18} />
@@ -112,14 +108,24 @@ export const Layout = () => {
           <span>Credit Sale</span>
         </NavLink>
 
-        <div className="nav-section-title">Cash &amp; Bank</div>
-        <NavLink to="/transactions/receipt" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+        <div className="nav-section-title">Cash Book</div>
+        <NavLink to="/transactions/cash-receipt" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
           <Banknote size={18} />
-          <span>Cash/Bank Receipt</span>
+          <span>Cash Receipt</span>
         </NavLink>
-        <NavLink to="/transactions/payment" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+        <NavLink to="/transactions/cash-payment" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
           <CreditCard size={18} />
-          <span>Cash/Bank Payment</span>
+          <span>Cash Payment</span>
+        </NavLink>
+
+        <div className="nav-section-title">Bank Book</div>
+        <NavLink to="/transactions/bank-receipt" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <Landmark size={18} />
+          <span>Bank Receipt</span>
+        </NavLink>
+        <NavLink to="/transactions/bank-payment" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <Building2 size={18} />
+          <span>Bank Payment</span>
         </NavLink>
 
         <div className="nav-section-title">Reports</div>
@@ -146,6 +152,14 @@ export const Layout = () => {
         <NavLink to="/reports/agent-commission" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
           <TrendingUp size={18} />
           <span>Agent Commission</span>
+        </NavLink>
+        <NavLink to="/reports/cash-book" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <Banknote size={18} />
+          <span>Cash Book</span>
+        </NavLink>
+        <NavLink to="/reports/bank-book" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <Landmark size={18} />
+          <span>Bank Book</span>
         </NavLink>
 
         <div className="nav-section-title">Orders &amp; Advances</div>

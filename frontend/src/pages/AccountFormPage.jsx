@@ -3,6 +3,26 @@ import { useNavigate, useParams, Link } from 'react-router-dom';
 import { ArrowLeft, Save, AlertCircle } from 'lucide-react';
 import api from '../services/api';
 
+// ── Keyboard helpers ─────────────────────────────────────────────────────────
+const focusById = (id, delay = 0) => {
+  setTimeout(() => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.focus();
+      if (typeof el.select === 'function' && el.type !== 'date') el.select();
+    }
+  }, delay);
+};
+
+const onEnter = (nextId, submitFn) => (e) => {
+  if (e.key !== 'Enter') return;
+  // Allow Enter in textarea only with Ctrl
+  if (e.target.tagName === 'TEXTAREA' && !e.ctrlKey && !e.metaKey) return;
+  e.preventDefault();
+  if (nextId) focusById(nextId);
+  else if (submitFn) submitFn();
+};
+
 export const AccountFormPage = ({ defaultIsParty = false }) => {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -61,7 +81,7 @@ export const AccountFormPage = ({ defaultIsParty = false }) => {
   };
 
   const handleSubmit = async (e) => {
-    e.preventDefault();
+    if (e && e.preventDefault) e.preventDefault();
     setError('');
     setLoading(true);
 
@@ -71,7 +91,7 @@ export const AccountFormPage = ({ defaultIsParty = false }) => {
       } else {
         await api.post('/accounts', formData);
       }
-      navigate(formData.is_party ? '/parties' : '/accounts');
+      navigate(formData.is_party ? '/accounts?filter=party' : '/accounts');
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to save account.');
     } finally {
@@ -79,16 +99,24 @@ export const AccountFormPage = ({ defaultIsParty = false }) => {
     }
   };
 
+  // Determine what "next field" is after opening_balance_type
+  const nextAfterBalType = formData.is_party ? 'acc-gst-number' : 'save-account-btn';
+
   return (
     <div style={{ maxWidth: '800px', margin: '0 auto' }}>
       <div className="page-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-          <Link to={defaultIsParty ? '/parties' : '/accounts'} className="btn btn-secondary btn-sm">
+          <Link to={defaultIsParty ? '/accounts?filter=party' : '/accounts'} className="btn btn-secondary btn-sm">
             <ArrowLeft size={16} />
           </Link>
           <div>
             <h1 className="page-title">{isEdit ? 'Edit Account' : defaultIsParty ? 'New Party' : 'New Account'}</h1>
-            <p className="page-subtitle">Master record for ledger posting</p>
+            <p className="page-subtitle">
+              Master record for ledger posting
+              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginLeft: '0.75rem' }}>
+                — <kbd style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '3px', padding: '1px 5px', fontFamily: 'monospace' }}>Enter</kbd> to advance fields
+              </span>
+            </p>
           </div>
         </div>
       </div>
@@ -112,27 +140,32 @@ export const AccountFormPage = ({ defaultIsParty = false }) => {
       )}
 
       <form onSubmit={handleSubmit} className="glass-panel" style={{ padding: '2rem' }}>
+        {/* 1. Account Name */}
         <div className="form-group">
-          <label className="form-label" htmlFor="name">Account / Party Name *</label>
+          <label className="form-label" htmlFor="acc-name">Account / Party Name *</label>
           <input
-            id="name"
+            id="acc-name"
             type="text"
             className="form-input"
             value={formData.name}
             onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+            onKeyDown={onEnter('acc-group-id')}
             required
             placeholder="e.g. Krishna Traders or Yarn Purchase A/c"
+            autoFocus
           />
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+          {/* 2. Account Group */}
           <div className="form-group">
-            <label className="form-label" htmlFor="group_id">Account Group *</label>
+            <label className="form-label" htmlFor="acc-group-id">Account Group *</label>
             <select
-              id="group_id"
+              id="acc-group-id"
               className="form-select"
               value={formData.group_id}
               onChange={(e) => setFormData({ ...formData, group_id: e.target.value })}
+              onKeyDown={onEnter('acc-opening-balance')}
               required
             >
               {groups.map((g) => (
@@ -157,25 +190,29 @@ export const AccountFormPage = ({ defaultIsParty = false }) => {
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '1rem' }}>
+          {/* 3. Opening Balance */}
           <div className="form-group">
-            <label className="form-label" htmlFor="opening_balance">Opening Balance (as of books opening)</label>
+            <label className="form-label" htmlFor="acc-opening-balance">Opening Balance (as of books opening)</label>
             <input
-              id="opening_balance"
+              id="acc-opening-balance"
               type="number"
               step="0.01"
               className="form-input"
               value={formData.opening_balance}
               onChange={(e) => setFormData({ ...formData, opening_balance: parseFloat(e.target.value || 0) })}
+              onKeyDown={onEnter('acc-bal-type')}
             />
           </div>
 
+          {/* 4. Balance Type */}
           <div className="form-group">
-            <label className="form-label" htmlFor="opening_balance_type">Balance Type</label>
+            <label className="form-label" htmlFor="acc-bal-type">Balance Type</label>
             <select
-              id="opening_balance_type"
+              id="acc-bal-type"
               className="form-select"
               value={formData.opening_balance_type}
               onChange={(e) => setFormData({ ...formData, opening_balance_type: e.target.value })}
+              onKeyDown={onEnter(nextAfterBalType, !formData.is_party ? handleSubmit : undefined)}
             >
               <option value="Dr">Debit (Dr)</option>
               <option value="Cr">Credit (Cr)</option>
@@ -183,46 +220,61 @@ export const AccountFormPage = ({ defaultIsParty = false }) => {
           </div>
         </div>
 
+        {/* Party-specific fields */}
         {formData.is_party && (
           <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '1.5rem', marginTop: '1rem' }}>
             <h3 style={{ fontSize: '1rem', marginBottom: '1rem', color: 'var(--accent-primary)' }}>
-              Party GST & Contact Details
+              Party GST &amp; Contact Details
             </h3>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+              {/* 5. GSTIN */}
               <div className="form-group">
-                <label className="form-label" htmlFor="gst_number">GSTIN Number</label>
+                <label className="form-label" htmlFor="acc-gst-number">GSTIN Number</label>
                 <input
-                  id="gst_number"
+                  id="acc-gst-number"
                   type="text"
                   className="form-input"
                   value={formData.gst_number}
                   onChange={(e) => setFormData({ ...formData, gst_number: e.target.value })}
+                  onKeyDown={onEnter('acc-phone')}
                   placeholder="24AAAAA0000A1Z5"
                 />
               </div>
 
+              {/* 6. Phone */}
               <div className="form-group">
-                <label className="form-label" htmlFor="phone">Phone Number</label>
+                <label className="form-label" htmlFor="acc-phone">Phone Number</label>
                 <input
-                  id="phone"
+                  id="acc-phone"
                   type="text"
                   className="form-input"
                   value={formData.phone}
                   onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                  onKeyDown={onEnter('acc-address')}
                   placeholder="9876543210"
                 />
               </div>
             </div>
 
+            {/* 7. Address — Ctrl+Enter submits */}
             <div className="form-group">
-              <label className="form-label" htmlFor="address">Billing Address</label>
+              <label className="form-label" htmlFor="acc-address">
+                Billing Address
+                <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginLeft: '0.5rem' }}>(Ctrl+Enter to save)</span>
+              </label>
               <textarea
-                id="address"
+                id="acc-address"
                 className="form-textarea"
                 rows={3}
                 value={formData.address}
                 onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                    e.preventDefault();
+                    handleSubmit(e);
+                  }
+                }}
                 placeholder="Full address for GST invoices..."
               />
             </div>
@@ -230,7 +282,7 @@ export const AccountFormPage = ({ defaultIsParty = false }) => {
         )}
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', marginTop: '2rem' }}>
-          <Link to={defaultIsParty ? '/parties' : '/accounts'} className="btn btn-secondary">
+          <Link to={defaultIsParty ? '/accounts?filter=party' : '/accounts'} className="btn btn-secondary">
             Cancel
           </Link>
           <button type="submit" className="btn btn-primary" disabled={loading} id="save-account-btn">

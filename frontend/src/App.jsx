@@ -16,6 +16,8 @@ import { PurchaseEntryPage } from './pages/PurchaseEntryPage';
 import { SaleEntryPage } from './pages/SaleEntryPage';
 import { CashReceiptPage } from './pages/CashReceiptPage';
 import { CashPaymentPage } from './pages/CashPaymentPage';
+import { BankReceiptPage } from './pages/BankReceiptPage';
+import { BankPaymentPage } from './pages/BankPaymentPage';
 
 import { TrialBalancePage } from './pages/TrialBalancePage';
 import { ProfitLossPage } from './pages/ProfitLossPage';
@@ -23,6 +25,8 @@ import { BalanceSheetPage } from './pages/BalanceSheetPage';
 import { OutstandingPage } from './pages/OutstandingPage';
 import { GSTR1SummaryPage } from './pages/GSTR1SummaryPage';
 import { AgentCommissionPage } from './pages/AgentCommissionPage';
+import { BankBookPage } from './pages/BankBookPage';
+import { CashBookPage } from './pages/CashBookPage';
 
 import { StockReportPage } from './pages/StockReportPage';
 import { ConsumptionRatioPage } from './pages/ConsumptionRatioPage';
@@ -56,13 +60,14 @@ export function App() {
             <Route index element={<Navigate to="/dashboard" replace />} />
             <Route path="dashboard" element={<DashboardPage />} />
 
-            {/* Masters */}
-            <Route path="accounts" element={<AccountListPage isPartyOnly={false} />} />
+            {/* Masters — unified Accounts screen (All / Parties / Non-Party tabs) */}
+            <Route path="accounts" element={<AccountListPage />} />
             <Route path="accounts/new" element={<AccountFormPage defaultIsParty={false} />} />
             <Route path="accounts/:id" element={<AccountFormPage defaultIsParty={false} />} />
             <Route path="accounts/:id/ledger" element={<AccountLedgerPage />} />
 
-            <Route path="parties" element={<AccountListPage isPartyOnly={true} />} />
+            {/* Legacy /parties URLs → redirect to /accounts */}
+            <Route path="parties" element={<Navigate to="/accounts?filter=party" replace />} />
             <Route path="parties/new" element={<AccountFormPage defaultIsParty={true} />} />
 
             <Route path="items" element={<ItemListPage />} />
@@ -76,11 +81,16 @@ export function App() {
             <Route path="inventory/boms" element={<ConsumptionRatioPage />} />
             <Route path="inventory/departments" element={<DepartmentListPage />} />
 
-            {/* Transactions */}
+            {/* Transactions — Cash & Bank Books */}
             <Route path="transactions/purchase" element={<PurchaseEntryPage />} />
             <Route path="transactions/sale" element={<SaleEntryPage />} />
-            <Route path="transactions/receipt" element={<CashReceiptPage />} />
-            <Route path="transactions/payment" element={<CashPaymentPage />} />
+            <Route path="transactions/cash-receipt" element={<CashReceiptPage />} />
+            <Route path="transactions/cash-payment" element={<CashPaymentPage />} />
+            <Route path="transactions/bank-receipt" element={<BankReceiptPage />} />
+            <Route path="transactions/bank-payment" element={<BankPaymentPage />} />
+            {/* Legacy redirects */}
+            <Route path="transactions/receipt" element={<Navigate to="/transactions/cash-receipt" replace />} />
+            <Route path="transactions/payment" element={<Navigate to="/transactions/cash-payment" replace />} />
 
             {/* Orders & Advances */}
             <Route path="orders/sale" element={<SaleOrderPage />} />
@@ -103,6 +113,8 @@ export function App() {
             <Route path="reports/outstanding" element={<OutstandingPage />} />
             <Route path="reports/gstr1" element={<GSTR1SummaryPage />} />
             <Route path="reports/agent-commission" element={<AgentCommissionPage />} />
+            <Route path="reports/cash-book" element={<CashBookPage />} />
+            <Route path="reports/bank-book" element={<BankBookPage />} />
           </Route>
 
           {/* Fallback */}

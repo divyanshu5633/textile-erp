@@ -118,8 +118,9 @@ async function postJournal(client, entry, lines) {
     `INSERT INTO journal_entries
        (entry_date, voucher_type, voucher_no, narration, created_by, created_by_user_id,
         agent_id, sale_order_id, purchase_order_id,
-        transporter_id, vehicle_number, lr_number, bill_type)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+        transporter_id, vehicle_number, lr_number, bill_type,
+        payment_mode, ref_no, bank_name, cheque_date, cheque_status, card_last4, card_approval_code)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
      RETURNING id`,
     [
       entry.entry_date,
@@ -135,6 +136,13 @@ async function postJournal(client, entry, lines) {
       entry.vehicle_number ?? null,
       entry.lr_number ?? null,
       entry.bill_type ?? null,
+      entry.payment_mode ?? null,
+      entry.ref_no ?? null,
+      entry.bank_name ?? null,
+      entry.cheque_date ?? null,
+      entry.cheque_status ?? null,
+      entry.card_last4 ?? null,
+      entry.card_approval_code ?? null,
     ]
   );
 

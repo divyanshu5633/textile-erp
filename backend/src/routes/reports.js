@@ -562,4 +562,247 @@ router.get("/gstr1-summary", requireAuth(), async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// ── GET /api/reports/bank-book ───────────────────────────────────────────────
+router.get("/bank-book", requireAuth(), async (req, res, next) => {
+  try {
+    const { bank_account_id, payment_mode, from_date, to_date, search } = req.query;
+
+    const params = [];
+    const conditions = ["ag.name = 'Bank Accounts'"];
+
+    if (bank_account_id) {
+      params.push(bank_account_id);
+      conditions.push(`bank_acc.id = $${params.length}`);
+    }
+
+    if (payment_mode && payment_mode !== 'All') {
+      params.push(payment_mode);
+      conditions.push(`je.payment_mode = $${params.length}`);
+    }
+
+    if (from_date) {
+      params.push(from_date);
+      conditions.push(`je.entry_date >= $${params.length}`);
+    }
+
+    if (to_date) {
+      params.push(to_date);
+      conditions.push(`je.entry_date <= $${params.length}`);
+    }
+
+    if (search) {
+      params.push(`%${search}%`);
+      const searchIdx = params.length;
+      conditions.push(`(je.voucher_no ILIKE $${searchIdx} OR party_acc.name ILIKE $${searchIdx} OR bank_acc.name ILIKE $${searchIdx} OR je.ref_no ILIKE $${searchIdx} OR je.bank_name ILIKE $${searchIdx})`);
+    }
+
+    const whereClause = conditions.join(" AND ");
+
+    const { rows } = await pool.query(
+      `SELECT
+         je.id,
+         je.entry_date,
+         je.voucher_type,
+         je.voucher_no,
+         je.narration,
+         je.payment_mode,
+         je.ref_no,
+         je.bank_name,
+         je.cheque_date,
+         je.cheque_status,
+         je.card_last4,
+         je.card_approval_code,
+         bank_acc.id AS bank_account_id,
+         bank_acc.name AS bank_account_name,
+         party_acc.id AS party_id,
+         party_acc.name AS party_name,
+         bank_line.debit_amount AS receipt_amount,
+         bank_line.credit_amount AS payment_amount
+       FROM journal_entries je
+       JOIN journal_lines bank_line ON bank_line.journal_entry_id = je.id
+       JOIN accounts bank_acc ON bank_acc.id = bank_line.account_id
+       JOIN account_groups ag ON ag.id = bank_acc.group_id
+       LEFT JOIN journal_lines party_line ON party_line.journal_entry_id = je.id AND party_line.id != bank_line.id
+       LEFT JOIN accounts party_acc ON party_acc.id = party_line.account_id
+       WHERE ${whereClause}
+       ORDER BY je.entry_date DESC, je.id DESC`,
+      params
+    );
+
+    let totalReceipts = 0;
+    let totalPayments = 0;
+    rows.forEach(r => {
+      totalReceipts += parseFloat(r.receipt_amount || 0);
+      totalPayments += parseFloat(r.payment_amount || 0);
+    });
+
+    res.json({
+      entries: rows,
+      total_receipts: Math.round(totalReceipts * 100) / 100,
+      total_payments: Math.round(totalPayments * 100) / 100,
+      net_movement:   Math.round((totalReceipts - totalPayments) * 100) / 100,
+    });
+  } catch (err) { next(err); }
+});
+
+// ── GET /api/reports/cash-book ───────────────────────────────────────────────
+router.get("/cash-book", requireAuth(), async (req, res, next) => {
+  try {
+    const { cash_account_id, from_date, to_date, search } = req.query;
+
+    const fromDate = from_date || "2000-01-01";
+    const toDate   = to_date   || new Date().toISOString().slice(0, 10);
+
+    // 1. Get target cash accounts
+    let cashAccQuery = `
+      SELECT a.id, a.name, a.opening_balance::float, a.opening_balance_type
+      FROM accounts a
+      JOIN account_groups ag ON ag.id = a.group_id
+      WHERE ag.name = 'Cash-in-Hand' AND a.is_active = TRUE
+    `;
+    const cashAccParams = [];
+    if (cash_account_id) {
+      cashAccParams.push(cash_account_id);
+      cashAccQuery += ` AND a.id = $1`;
+    }
+
+    const { rows: cashAccounts } = await pool.query(cashAccQuery, cashAccParams);
+    if (cashAccounts.length === 0) {
+      return res.json({
+        cash_accounts: [],
+        days: [],
+        period_opening_balance: 0,
+        total_receipts: 0,
+        total_payments: 0,
+        period_closing_balance: 0,
+      });
+    }
+
+    const cashAccountIds = cashAccounts.map((a) => a.id);
+
+    // 2. Compute opening balance prior to fromDate
+    let initialOpeningDr = 0;
+    for (const acc of cashAccounts) {
+      const signedOpening = acc.opening_balance_type === 'Dr' ? acc.opening_balance : -acc.opening_balance;
+      initialOpeningDr += signedOpening;
+    }
+
+    const priorSumRes = await pool.query(
+      `SELECT COALESCE(SUM(jl.debit_amount),  0)::float AS total_dr,
+              COALESCE(SUM(jl.credit_amount), 0)::float AS total_cr
+       FROM journal_lines jl
+       JOIN journal_entries je ON je.id = jl.journal_entry_id
+       WHERE jl.account_id = ANY($1::int[])
+         AND je.entry_date < $2`,
+      [cashAccountIds, fromDate]
+    );
+
+    const priorDr = parseFloat(priorSumRes.rows[0].total_dr);
+    const priorCr = parseFloat(priorSumRes.rows[0].total_cr);
+    const periodOpeningBalance = ROUND(initialOpeningDr + priorDr - priorCr);
+
+    // 3. Fetch all cash transactions within [fromDate, toDate]
+    let searchClause = "";
+    const txParams = [cashAccountIds, fromDate, toDate];
+    if (search) {
+      txParams.push(`%${search}%`);
+      searchClause = `AND (je.voucher_no ILIKE $4 OR party_acc.name ILIKE $4 OR je.narration ILIKE $4)`;
+    }
+
+    const { rows: transactions } = await pool.query(
+      `SELECT
+         je.id AS journal_entry_id,
+         je.entry_date,
+         je.voucher_type,
+         je.voucher_no,
+         je.narration,
+         cash_acc.id AS cash_account_id,
+         cash_acc.name AS cash_account_name,
+         party_acc.id AS party_id,
+         party_acc.name AS party_name,
+         cash_line.debit_amount AS receipt_amount,
+         cash_line.credit_amount AS payment_amount
+       FROM journal_entries je
+       JOIN journal_lines cash_line ON cash_line.journal_entry_id = je.id
+       JOIN accounts cash_acc ON cash_acc.id = cash_line.account_id
+       JOIN account_groups ag ON ag.id = cash_acc.group_id
+       LEFT JOIN journal_lines party_line ON party_line.journal_entry_id = je.id AND party_line.id != cash_line.id
+       LEFT JOIN accounts party_acc ON party_acc.id = party_line.account_id
+       WHERE cash_line.account_id = ANY($1::int[])
+         AND je.entry_date >= $2
+         AND je.entry_date <= $3
+         ${searchClause}
+       ORDER BY je.entry_date ASC, je.id ASC`,
+      txParams
+    );
+
+    // 4. Group transactions day-wise and compute day opening & closing balances
+    const datesMap = {};
+    for (const tx of transactions) {
+      const dStr = new Date(tx.entry_date).toISOString().slice(0, 10);
+      if (!datesMap[dStr]) {
+        datesMap[dStr] = [];
+      }
+      datesMap[dStr].push(tx);
+    }
+
+    const sortedDates = Object.keys(datesMap).sort();
+
+    let currentRunningBalance = periodOpeningBalance;
+    let grandTotalReceipts = 0;
+    let grandTotalPayments = 0;
+
+    const days = [];
+
+    for (const dStr of sortedDates) {
+      const txList = datesMap[dStr];
+      const dayOpening = currentRunningBalance;
+
+      let dayReceipts = 0;
+      let dayPayments = 0;
+
+      const entries = txList.map((tx) => {
+        const rcpt = parseFloat(tx.receipt_amount || 0);
+        const pmt  = parseFloat(tx.payment_amount || 0);
+        dayReceipts += rcpt;
+        dayPayments += pmt;
+        return {
+          id:                 tx.journal_entry_id,
+          entry_date:         dStr,
+          voucher_type:       tx.voucher_type,
+          voucher_no:         tx.voucher_no,
+          narration:          tx.narration,
+          cash_account_name:  tx.cash_account_name,
+          party_name:         tx.party_name || '—',
+          receipt_amount:     rcpt,
+          payment_amount:     pmt,
+        };
+      });
+
+      const dayClosing = ROUND(dayOpening + dayReceipts - dayPayments);
+      currentRunningBalance = dayClosing;
+      grandTotalReceipts = ROUND(grandTotalReceipts + dayReceipts);
+      grandTotalPayments = ROUND(grandTotalPayments + dayPayments);
+
+      days.push({
+        date:                dStr,
+        day_opening_balance: dayOpening,
+        day_receipts:        dayReceipts,
+        day_payments:        dayPayments,
+        day_closing_balance: dayClosing,
+        entries,
+      });
+    }
+
+    res.json({
+      cash_accounts: cashAccounts,
+      days,
+      period_opening_balance: periodOpeningBalance,
+      total_receipts:        grandTotalReceipts,
+      total_payments:        grandTotalPayments,
+      period_closing_balance: currentRunningBalance,
+    });
+  } catch (err) { next(err); }
+});
+
 module.exports = router;

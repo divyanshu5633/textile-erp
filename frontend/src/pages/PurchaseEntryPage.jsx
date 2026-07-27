@@ -4,6 +4,26 @@ import { SearchSelect } from '../components/SearchSelect';
 import { Plus, Trash2, Save, ShoppingCart, CheckCircle2, AlertCircle, Tag } from 'lucide-react';
 import api from '../services/api';
 
+// ── Keyboard navigation helpers ──────────────────────────────────────────────
+const focusById = (id, delay = 0) => {
+  setTimeout(() => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.focus();
+      if (typeof el.select === 'function' && el.type !== 'date') el.select();
+    }
+  }, delay);
+};
+
+const onEnter = (nextId, submitFn) => (e) => {
+  if (e.key !== 'Enter') return;
+  if (e.target.tagName === 'TEXTAREA' && !e.ctrlKey && !e.metaKey) return;
+  e.preventDefault();
+  if (nextId) focusById(nextId);
+  else if (submitFn) submitFn();
+};
+
+// ── emptyLine factory ────────────────────────────────────────────────────────
 const emptyLine = () => ({
   id: Date.now() + Math.random(),
   item: null,
@@ -137,6 +157,19 @@ export const PurchaseEntryPage = () => {
     });
   };
 
+  // Grid last column: CGST → next row or narration (no auto-add)
+  const handleGridCgstEnter = (idx) => (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    if (idx < lines.length - 1) {
+      // Move to the next existing row
+      focusById(`pur-item-select-${idx + 1}`);
+    } else {
+      // Last row — jump to narration so user can confirm and save
+      focusById('pur-narration');
+    }
+  };
+
   // Compute live totals
   let subtotal = 0, totalSGST = 0, totalCGST = 0, totalIGST = 0, totalTCS = 0;
   lines.forEach(line => {
@@ -155,7 +188,7 @@ export const PurchaseEntryPage = () => {
   const grandTotal = subtotal + totalSGST + totalCGST + totalIGST + totalTCS;
 
   const handleSubmit = async (e) => {
-    e.preventDefault();
+    if (e && e.preventDefault) e.preventDefault();
     setError(''); setSuccess(null);
     if (!party) { setError('Please select a Party (supplier) from the master list.'); return; }
     if (lines.some(l => !l.item)) { setError('Every line must have an Item selected from the Item Master.'); return; }
@@ -191,6 +224,7 @@ export const PurchaseEntryPage = () => {
         setParty(null); setPurchaseOrder(null); setNarration('');
         setBillType('Input Goods');
         fetchNextVoucherNo(); setSuccess(null);
+        focusById('purchase-party-select', 50);
       }, 1500);
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to save purchase entry.');
@@ -208,6 +242,10 @@ export const PurchaseEntryPage = () => {
           <h1 className="page-title">Credit Purchase Entry</h1>
           <p className="page-subtitle">Post yarn / chemical purchase into ledger &amp; inventory</p>
         </div>
+        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+          <kbd style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '4px', padding: '2px 6px', fontFamily: 'monospace' }}>Enter</kbd>
+          <span>to advance fields</span>
+        </div>
       </div>
 
       {error && (
@@ -222,8 +260,10 @@ export const PurchaseEntryPage = () => {
       )}
 
       <form onSubmit={handleSubmit}>
+        {/* Header */}
         <div className="glass-panel" style={{ padding:'1.5rem', marginBottom:'1.5rem', position:'relative', zIndex:50 }}>
           <div style={{ display:'grid', gridTemplateColumns: party ? '2fr 1.5fr 1fr 1fr 1fr' : '2fr 1fr 1fr 1fr', gap:'1rem' }}>
+            {/* 1. Party */}
             <SearchSelect
               id="purchase-party-select"
               label="Supplier / Party (Sundry Creditor) *"
@@ -231,14 +271,22 @@ export const PurchaseEntryPage = () => {
               queryParams={{ is_party:'true' }}
               value={party}
               onChange={handlePartyChange}
+              onAfterSelect={() => focusById(party ? 'pur-order-select' : 'pur-entry-date')}
               placeholder="Type supplier name..."
               getOptionSubtext={opt => `[${opt.group_name}] GST: ${opt.gst_number || 'N/A'} • Phone: ${opt.phone || 'N/A'}`}
               required
             />
+            {/* 2. Purchase Order (conditional) */}
             {party && (
               <div className="form-group">
                 <label className="form-label">Link Purchase Order (Optional)</label>
-                <select className="form-input" value={purchaseOrder?.id || ''} onChange={e => handleOrderChange(e.target.value)}>
+                <select
+                  id="pur-order-select"
+                  className="form-input"
+                  value={purchaseOrder?.id || ''}
+                  onChange={e => handleOrderChange(e.target.value)}
+                  onKeyDown={onEnter('pur-entry-date')}
+                >
                   <option value="">-- No Purchase Order --</option>
                   {purchaseOrders.map(o => (
                     <option key={o.id} value={o.id}>
@@ -248,21 +296,41 @@ export const PurchaseEntryPage = () => {
                 </select>
               </div>
             )}
+            {/* 3. Date */}
             <div className="form-group">
-              <label className="form-label" htmlFor="entry-date">Invoice / Entry Date *</label>
-              <input id="entry-date" type="date" className="form-input" value={entryDate} onChange={e => setEntryDate(e.target.value)} required />
+              <label className="form-label" htmlFor="pur-entry-date">Invoice / Entry Date *</label>
+              <input
+                id="pur-entry-date"
+                type="date"
+                className="form-input"
+                value={entryDate}
+                onChange={e => setEntryDate(e.target.value)}
+                onKeyDown={onEnter('pur-voucher-no')}
+                required
+              />
             </div>
+            {/* 4. Voucher No */}
             <div className="form-group">
-              <label className="form-label" htmlFor="voucher-no">Bill / Voucher No *</label>
-              <input id="voucher-no" type="text" className="form-input" value={voucherNo} onChange={e => setVoucherNo(e.target.value)} required />
+              <label className="form-label" htmlFor="pur-voucher-no">Bill / Voucher No *</label>
+              <input
+                id="pur-voucher-no"
+                type="text"
+                className="form-input"
+                value={voucherNo}
+                onChange={e => setVoucherNo(e.target.value)}
+                onKeyDown={onEnter('pur-bill-type')}
+                required
+              />
             </div>
+            {/* 5. Bill Type */}
             <div className="form-group">
-              <label className="form-label" htmlFor="bill-type-select">Bill Type *</label>
+              <label className="form-label" htmlFor="pur-bill-type">Bill Type *</label>
               <select
-                id="bill-type-select"
+                id="pur-bill-type"
                 className="form-input"
                 value={billType}
                 onChange={e => setBillType(e.target.value)}
+                onKeyDown={onEnter('pur-item-select-0')}
                 style={{
                   borderColor: billType === 'Capital Goods' ? 'rgba(167,139,250,0.6)' : undefined,
                   background:  billType === 'Capital Goods' ? 'rgba(167,139,250,0.06)' : undefined,
@@ -281,7 +349,6 @@ export const PurchaseEntryPage = () => {
           </div>
         </div>
 
-
         {/* Line Items Table */}
         <div className="glass-panel" style={{ padding:'1.5rem', marginBottom:'1.5rem' }}>
           <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:'1rem' }}>
@@ -291,81 +358,163 @@ export const PurchaseEntryPage = () => {
             </button>
           </div>
           <div style={{ overflowX:'auto' }}>
-            <table className="custom-table" id="purchase-lines-table" style={{ minWidth:'1100px' }}>
+            <table className="custom-table" id="purchase-lines-table" style={{ minWidth:'1200px', borderCollapse:'collapse', width:'100%' }}>
               <thead>
-                <tr>
-                  <th style={{ width:'22%' }}>Item</th>
-                  <th style={{ width:'7%' }}>Qty</th>
-                  <th style={{ width:'8%' }}>Rate (₹)</th>
-                  <th style={{ width:'7%' }}>Disc %</th>
-                  <th style={{ width:'8%' }}>Disc Amt</th>
-                  <th style={{ width:'8%' }}>Freight</th>
-                  <th style={{ width:'6%' }}>TCS %</th>
-                  <th style={{ width:'6%' }}>SGST %</th>
-                  <th style={{ width:'6%' }}>CGST %</th>
-                  <th style={{ width:'9%' }}>Taxable (₹)</th>
-                  <th style={{ width:'2%' }}></th>
+                <tr style={{ background:'rgba(0,0,0,0.2)', fontSize:'0.75rem', textTransform:'uppercase', letterSpacing:'0.04em' }}>
+                  <th style={{ width:'20%', textAlign:'left', padding:'0.65rem 0.75rem' }}>Item</th>
+                  <th style={{ width:'5%', textAlign:'center', padding:'0.65rem 0.5rem' }}>Unit</th>
+                  <th style={{ width:'7%', textAlign:'right', padding:'0.65rem 0.5rem' }}>Qty</th>
+                  <th style={{ width:'8%', textAlign:'right', padding:'0.65rem 0.5rem' }}>Rate (₹)</th>
+                  <th style={{ width:'6%', textAlign:'right', padding:'0.65rem 0.5rem' }}>Disc %</th>
+                  <th style={{ width:'7%', textAlign:'right', padding:'0.65rem 0.5rem' }}>Disc Amt</th>
+                  <th style={{ width:'7%', textAlign:'right', padding:'0.65rem 0.5rem' }}>Freight</th>
+                  <th style={{ width:'5%', textAlign:'right', padding:'0.65rem 0.5rem' }}>TCS %</th>
+                  <th style={{ width:'5%', textAlign:'right', padding:'0.65rem 0.5rem' }}>SGST %</th>
+                  <th style={{ width:'5%', textAlign:'right', padding:'0.65rem 0.5rem' }}>CGST %</th>
+                  <th style={{ width:'10%', textAlign:'right', padding:'0.65rem 0.75rem', color:'var(--accent-primary)' }}>Taxable (₹)</th>
+                  <th style={{ width:'2%', padding:'0.65rem 0.25rem' }}></th>
                 </tr>
               </thead>
               <tbody>
                 {lines.map((line, idx) => {
                   const taxable = computeLineAmt(line);
+                  const inputStyle = { textAlign:'right', padding:'0.4rem 0.5rem', fontSize:'0.82rem' };
                   return (
-                    <tr key={line.id}>
-                      <td>
+                    <tr key={line.id} style={{ borderBottom:'1px solid rgba(255,255,255,0.05)' }}>
+                      {/* Item */}
+                      <td style={{ padding:'0.25rem 0.5rem', verticalAlign:'middle' }}>
                         <SearchSelect
-                          id={`purchase-item-select-${idx}`}
+                          id={`pur-item-select-${idx}`}
                           endpoint="/items"
                           value={line.item}
                           onChange={itemObj => updateLine(idx, 'item', itemObj)}
-                          placeholder="Select item..."
-                          getOptionSubtext={opt => `Unit: ${opt.unit} • HSN: ${opt.hsn_code || 'N/A'}`}
+                          onAfterSelect={() => focusById(`pur-qty-${idx}`)}
+                          placeholder="Search item..."
+                          getOptionSubtext={opt => `${opt.unit} • HSN: ${opt.hsn_code || 'N/A'}`}
                         />
                       </td>
-                      <td>
-                        <input id={`qty-input-${idx}`} type="number" step="0.01" className="form-input"
-                          value={line.qty} onChange={e => updateLine(idx, 'qty', e.target.value)} required />
+                      {/* Unit badge */}
+                      <td style={{ padding:'0.25rem 0.25rem', textAlign:'center', verticalAlign:'middle' }}>
+                        {line.item?.unit
+                          ? <span style={{ display:'inline-block', fontSize:'0.7rem', fontWeight:600, padding:'2px 6px', borderRadius:'4px', background:'rgba(99,102,241,0.15)', color:'#a5b4fc', whiteSpace:'nowrap' }}>{line.item.unit}</span>
+                          : <span style={{ color:'var(--text-muted)', fontSize:'0.75rem' }}>—</span>}
                       </td>
-                      <td style={{ position:'relative' }}>
-                        <input id={`rate-input-${idx}`} type="number" step="0.01" className="form-input"
-                          value={line.rate} onChange={e => updateLine(idx, 'rate', e.target.value)} required
-                          style={line._rateOverridden ? { borderColor:'#34d399', background:'rgba(16,185,129,0.08)' } : {}}
+                      {/* Qty */}
+                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                        <input
+                          id={`pur-qty-${idx}`}
+                          type="number" step="0.01" min="0" className="form-input"
+                          style={inputStyle}
+                          placeholder="0"
+                          value={line.qty}
+                          onChange={e => updateLine(idx, 'qty', e.target.value)}
+                          onKeyDown={onEnter(`pur-rate-${idx}`)}
+                          required
+                        />
+                      </td>
+                      {/* Rate */}
+                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle', position:'relative' }}>
+                        <input
+                          id={`pur-rate-${idx}`}
+                          type="number" step="0.01" min="0" className="form-input"
+                          style={line._rateOverridden
+                            ? { ...inputStyle, borderColor:'#34d399', background:'rgba(16,185,129,0.08)' }
+                            : inputStyle}
+                          placeholder="0.00"
+                          value={line.rate}
+                          onChange={e => updateLine(idx, 'rate', e.target.value)}
+                          onKeyDown={onEnter(`pur-disc-pct-${idx}`)}
+                          required
                         />
                         {line._rateOverridden && (
-                          <Tag size={11} style={{ position:'absolute', top:'50%', right:'6px', transform:'translateY(-50%)', color:'#34d399', pointerEvents:'none' }} />
+                          <Tag size={10} style={{ position:'absolute', top:'50%', right:'8px', transform:'translateY(-50%)', color:'#34d399', pointerEvents:'none' }} />
                         )}
                       </td>
-                      <td>
-                        <input type="number" step="0.01" min="0" max="100" className="form-input"
-                          value={line.discount_pct} onChange={e => updateLine(idx, 'discount_pct', e.target.value)} />
+                      {/* Disc % */}
+                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                        <input
+                          id={`pur-disc-pct-${idx}`}
+                          type="number" step="0.01" min="0" max="100" className="form-input"
+                          style={inputStyle}
+                          placeholder="0"
+                          value={line.discount_pct}
+                          onChange={e => updateLine(idx, 'discount_pct', e.target.value)}
+                          onKeyDown={onEnter(`pur-disc-amt-${idx}`)}
+                        />
                       </td>
-                      <td>
-                        <input type="number" step="0.01" min="0" className="form-input"
-                          value={line.discount_amt} onChange={e => updateLine(idx, 'discount_amt', e.target.value)} />
+                      {/* Disc Amt */}
+                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                        <input
+                          id={`pur-disc-amt-${idx}`}
+                          type="number" step="0.01" min="0" className="form-input"
+                          style={inputStyle}
+                          placeholder="0.00"
+                          value={line.discount_amt}
+                          onChange={e => updateLine(idx, 'discount_amt', e.target.value)}
+                          onKeyDown={onEnter(`pur-freight-${idx}`)}
+                        />
                       </td>
-                      <td>
-                        <input type="number" step="0.01" min="0" className="form-input"
-                          value={line.freight} onChange={e => updateLine(idx, 'freight', e.target.value)} />
+                      {/* Freight */}
+                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                        <input
+                          id={`pur-freight-${idx}`}
+                          type="number" step="0.01" min="0" className="form-input"
+                          style={inputStyle}
+                          placeholder="0.00"
+                          value={line.freight}
+                          onChange={e => updateLine(idx, 'freight', e.target.value)}
+                          onKeyDown={onEnter(`pur-tcs-${idx}`)}
+                        />
                       </td>
-                      <td>
-                        <input type="number" step="0.01" min="0" className="form-input"
-                          value={line.tcs_rate} onChange={e => updateLine(idx, 'tcs_rate', e.target.value)} />
+                      {/* TCS % */}
+                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                        <input
+                          id={`pur-tcs-${idx}`}
+                          type="number" step="0.01" min="0" className="form-input"
+                          style={inputStyle}
+                          placeholder="0"
+                          value={line.tcs_rate}
+                          onChange={e => updateLine(idx, 'tcs_rate', e.target.value)}
+                          onKeyDown={onEnter(`pur-sgst-${idx}`)}
+                        />
                       </td>
-                      <td>
-                        <input type="number" step="0.1" className="form-input"
-                          value={line.sgst_rate} onChange={e => updateLine(idx, 'sgst_rate', e.target.value)} />
+                      {/* SGST % */}
+                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                        <input
+                          id={`pur-sgst-${idx}`}
+                          type="number" step="0.1" min="0" className="form-input"
+                          style={inputStyle}
+                          placeholder="0"
+                          value={line.sgst_rate}
+                          onChange={e => updateLine(idx, 'sgst_rate', e.target.value)}
+                          onKeyDown={onEnter(`pur-cgst-${idx}`)}
+                        />
                       </td>
-                      <td>
-                        <input type="number" step="0.1" className="form-input"
-                          value={line.cgst_rate} onChange={e => updateLine(idx, 'cgst_rate', e.target.value)} />
+                      {/* CGST % */}
+                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                        <input
+                          id={`pur-cgst-${idx}`}
+                          type="number" step="0.1" min="0" className="form-input"
+                          style={inputStyle}
+                          placeholder="0"
+                          value={line.cgst_rate}
+                          onChange={e => updateLine(idx, 'cgst_rate', e.target.value)}
+                          onKeyDown={handleGridCgstEnter(idx)}
+                        />
                       </td>
-                      <td style={{ fontFamily:'JetBrains Mono, monospace', fontWeight:600, fontSize:'0.82rem' }}>
-                        ₹ {taxable.toLocaleString('en-IN', { minimumFractionDigits:2 })}
+                      {/* Taxable */}
+                      <td style={{ padding:'0.25rem 0.75rem', textAlign:'right', verticalAlign:'middle' }}>
+                        <span style={{ fontFamily:'JetBrains Mono, monospace', fontWeight:700, fontSize:'0.85rem', color: taxable > 0 ? 'var(--text)' : 'var(--text-muted)' }}>
+                          ₹ {taxable.toLocaleString('en-IN', { minimumFractionDigits:2 })}
+                        </span>
                       </td>
-                      <td>
+                      {/* Delete */}
+                      <td style={{ padding:'0.25rem 0.25rem', textAlign:'center', verticalAlign:'middle' }}>
                         <button type="button" onClick={() => removeLine(idx)} className="clear-btn"
-                          style={{ color:'var(--danger)' }} title="Remove line">
-                          <Trash2 size={16}/>
+                          style={{ color:'var(--danger)', opacity: lines.length === 1 ? 0.3 : 1 }}
+                          title="Remove line" tabIndex={-1}
+                          disabled={lines.length === 1}>
+                          <Trash2 size={15}/>
                         </button>
                       </td>
                     </tr>
@@ -380,11 +529,22 @@ export const PurchaseEntryPage = () => {
         <div className="transaction-grid">
           <div className="glass-panel" style={{ padding:'1.5rem' }}>
             <div className="form-group">
-              <label className="form-label" htmlFor="narration">Voucher Narration / Remarks</label>
+              <label className="form-label" htmlFor="pur-narration">
+                Voucher Narration / Remarks
+                <span style={{ fontSize:'0.7rem', color:'var(--text-muted)', marginLeft:'0.5rem' }}>(Enter to save)</span>
+              </label>
               <textarea
-                id="narration" className="form-textarea" rows={3} value={narration}
+                id="pur-narration"
+                className="form-textarea" rows={2} value={narration}
                 onChange={e => setNarration(e.target.value)}
-                placeholder="e.g. Credit purchase against Bill #1024 delivered by transport"
+                onKeyDown={(e) => {
+                  // Plain Enter OR Ctrl+Enter — both save
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    handleSubmit(e);
+                  }
+                }}
+                placeholder="e.g. Credit purchase against Bill #1024. (Shift+Enter for new line)"
               />
             </div>
           </div>
@@ -403,11 +563,19 @@ export const PurchaseEntryPage = () => {
               <span>₹ {fmtN(grandTotal)}</span>
             </div>
 
-            <button type="submit" className="btn btn-primary" style={{ marginTop:'1rem', width:'100%' }}
-              disabled={loading} id="save-purchase-btn">
+            <button
+              type="submit"
+              className="btn btn-primary"
+              style={{ marginTop:'1rem', width:'100%' }}
+              disabled={loading}
+              id="save-purchase-btn"
+            >
               <Save size={18}/>
               <span>{loading ? 'Posting Ledger...' : 'Save & Post Ledger'}</span>
             </button>
+            <div style={{ textAlign:'center', fontSize:'0.7rem', color:'var(--text-muted)', marginTop:'0.4rem' }}>
+              or press <kbd style={{ background:'rgba(255,255,255,0.08)', border:'1px solid rgba(255,255,255,0.15)', borderRadius:'3px', padding:'1px 5px', fontFamily:'monospace' }}>Ctrl+Enter</kbd> in Narration
+            </div>
           </div>
         </div>
       </form>

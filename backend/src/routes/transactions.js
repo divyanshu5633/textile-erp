@@ -947,6 +947,16 @@ router.post("/receipt", requireAuth("admin", "office", "billing"), async (req, r
       party_id,
       amount,
       allocations = [],
+      voucher_type,
+      mode,
+      payment_mode,
+      ref_no,
+      cheque_no,
+      bank_name,
+      cheque_date,
+      cheque_status,
+      card_last4,
+      card_approval_code,
     } = req.body;
 
     if (!entry_date || !voucher_no || !cash_bank_account_id || !party_id || !amount) {
@@ -960,12 +970,37 @@ router.post("/receipt", requireAuth("admin", "office", "billing"), async (req, r
       return res.status(400).json({ error: "amount must be a positive number." });
     }
 
+    // Validate account group
+    const { rows: [accRow] } = await client.query(
+      `SELECT a.id, ag.name AS group_name FROM accounts a JOIN account_groups ag ON ag.id = a.group_id WHERE a.id = $1`,
+      [cash_bank_account_id]
+    );
+    if (!accRow) {
+      return res.status(400).json({ error: "Invalid cash/bank account selected." });
+    }
+
+    const reqType = voucher_type || (mode === 'bank' ? 'Bank Receipt' : mode === 'cash' ? 'Cash Receipt' : 'Receipt');
+
+    if ((reqType === 'Cash Receipt' || reqType === 'Cash Payment') && accRow.group_name !== 'Cash-in-Hand') {
+      return res.status(400).json({ error: "Cash Receipt cannot select a Bank Account." });
+    }
+    if ((reqType === 'Bank Receipt' || reqType === 'Bank Payment') && accRow.group_name !== 'Bank Accounts') {
+      return res.status(400).json({ error: "Bank Receipt cannot select Cash in Hand." });
+    }
+
     // Validate allocations don't exceed payment amount
     const allocTotal = allocations.reduce((s, a) => s + parseFloat(a.amount || 0), 0);
     if (allocTotal > totalAmount + 0.001) {
       return res.status(400).json({
         error: `Allocations total (${allocTotal}) exceeds amount received (${totalAmount}).`,
       });
+    }
+
+    let finalNarration = narration || `Receipt from party — ${voucher_no}`;
+    const primaryRef = ref_no || cheque_no || '';
+    if (primaryRef || bank_name || payment_mode) {
+      const details = [payment_mode && `Mode: ${payment_mode}`, primaryRef && `Ref: ${primaryRef}`, bank_name && `Bank: ${bank_name}`].filter(Boolean).join(', ');
+      if (details && !finalNarration.includes(details)) finalNarration += ` (${details})`;
     }
 
     await client.query("BEGIN");
@@ -975,11 +1010,18 @@ router.post("/receipt", requireAuth("admin", "office", "billing"), async (req, r
       client,
       {
         entry_date,
-        voucher_type:        "Receipt",
+        voucher_type:        reqType || "Receipt",
         voucher_no,
-        narration:           narration || `Receipt from party — ${voucher_no}`,
+        narration:           finalNarration,
         created_by:          req.user?.name || "system",
         created_by_user_id:  req.user?.sub  || null,
+        payment_mode:        payment_mode || null,
+        ref_no:              primaryRef || null,
+        bank_name:           bank_name || null,
+        cheque_date:         cheque_date || null,
+        cheque_status:       cheque_status || null,
+        card_last4:          card_last4 || null,
+        card_approval_code:  card_approval_code || null,
       },
       [
         { account_id: cash_bank_account_id, debit_amount: totalAmount, credit_amount: 0 },
@@ -1006,7 +1048,7 @@ router.post("/receipt", requireAuth("admin", "office", "billing"), async (req, r
 
     res.status(201).json({
       journal_entry_id:  paymentEntryId,
-      voucher_type:      "Receipt",
+      voucher_type:      reqType || "Receipt",
       voucher_no,
       amount:            totalAmount,
       allocations_count: allocations.filter((a) => parseFloat(a.amount || 0) > 0).length,
@@ -1052,6 +1094,16 @@ router.post("/payment", requireAuth("admin", "office", "billing"), async (req, r
       party_id,
       amount,
       allocations = [],
+      voucher_type,
+      mode,
+      payment_mode,
+      ref_no,
+      cheque_no,
+      bank_name,
+      cheque_date,
+      cheque_status,
+      card_last4,
+      card_approval_code,
     } = req.body;
 
     if (!entry_date || !voucher_no || !cash_bank_account_id || !party_id || !amount) {
@@ -1065,12 +1117,37 @@ router.post("/payment", requireAuth("admin", "office", "billing"), async (req, r
       return res.status(400).json({ error: "amount must be a positive number." });
     }
 
+    // Validate account group
+    const { rows: [accRow] } = await client.query(
+      `SELECT a.id, ag.name AS group_name FROM accounts a JOIN account_groups ag ON ag.id = a.group_id WHERE a.id = $1`,
+      [cash_bank_account_id]
+    );
+    if (!accRow) {
+      return res.status(400).json({ error: "Invalid cash/bank account selected." });
+    }
+
+    const reqType = voucher_type || (mode === 'bank' ? 'Bank Payment' : mode === 'cash' ? 'Cash Payment' : 'Payment');
+
+    if ((reqType === 'Cash Receipt' || reqType === 'Cash Payment') && accRow.group_name !== 'Cash-in-Hand') {
+      return res.status(400).json({ error: "Cash Payment cannot select a Bank Account." });
+    }
+    if ((reqType === 'Bank Receipt' || reqType === 'Bank Payment') && accRow.group_name !== 'Bank Accounts') {
+      return res.status(400).json({ error: "Bank Payment cannot select Cash in Hand." });
+    }
+
     // Validate allocations don't exceed payment amount
     const allocTotal = allocations.reduce((s, a) => s + parseFloat(a.amount || 0), 0);
     if (allocTotal > totalAmount + 0.001) {
       return res.status(400).json({
         error: `Allocations total (${allocTotal}) exceeds amount paid (${totalAmount}).`,
       });
+    }
+
+    let finalNarration = narration || `Payment to party — ${voucher_no}`;
+    const primaryRef = ref_no || cheque_no || '';
+    if (primaryRef || bank_name || payment_mode) {
+      const details = [payment_mode && `Mode: ${payment_mode}`, primaryRef && `Ref: ${primaryRef}`, bank_name && `Bank: ${bank_name}`].filter(Boolean).join(', ');
+      if (details && !finalNarration.includes(details)) finalNarration += ` (${details})`;
     }
 
     await client.query("BEGIN");
@@ -1080,11 +1157,18 @@ router.post("/payment", requireAuth("admin", "office", "billing"), async (req, r
       client,
       {
         entry_date,
-        voucher_type:        "Payment",
+        voucher_type:        reqType || "Payment",
         voucher_no,
-        narration:           narration || `Payment to party — ${voucher_no}`,
+        narration:           finalNarration,
         created_by:          req.user?.name || "system",
         created_by_user_id:  req.user?.sub  || null,
+        payment_mode:        payment_mode || null,
+        ref_no:              primaryRef || null,
+        bank_name:           bank_name || null,
+        cheque_date:         cheque_date || null,
+        cheque_status:       cheque_status || null,
+        card_last4:          card_last4 || null,
+        card_approval_code:  card_approval_code || null,
       },
       [
         { account_id: party_id,             debit_amount: totalAmount, credit_amount: 0 },

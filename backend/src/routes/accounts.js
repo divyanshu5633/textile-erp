@@ -22,7 +22,7 @@ const router = express.Router();
 // Must be registered BEFORE /:id to avoid route conflict
 router.get("/cash-bank", requireAuth(), async (req, res, next) => {
   try {
-    const { search = "" } = req.query;
+    const { search = "", type } = req.query;
     const params = [];
     let searchClause = "";
     if (search) {
@@ -30,12 +30,19 @@ router.get("/cash-bank", requireAuth(), async (req, res, next) => {
       searchClause = `AND a.name ILIKE $${params.length}`;
     }
 
+    let groupCondition = "ag.name IN ('Cash-in-Hand', 'Bank Accounts')";
+    if (type === 'cash') {
+      groupCondition = "ag.name = 'Cash-in-Hand'";
+    } else if (type === 'bank') {
+      groupCondition = "ag.name = 'Bank Accounts'";
+    }
+
     const { rows } = await pool.query(
       `SELECT a.id, a.name, ag.name AS group_name, ag.main_group,
               a.opening_balance::float, a.opening_balance_type, a.is_active
        FROM   accounts a
        JOIN   account_groups ag ON ag.id = a.group_id
-       WHERE  ag.name IN ('Cash-in-Hand', 'Bank Accounts')
+       WHERE  ${groupCondition}
          AND  a.is_active = TRUE
          ${searchClause}
        ORDER  BY ag.name, a.name`,

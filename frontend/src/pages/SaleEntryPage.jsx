@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { SearchSelect } from '../components/SearchSelect';
 import { InvoiceViewModal } from '../components/InvoiceViewModal';
@@ -8,6 +8,27 @@ import {
 } from 'lucide-react';
 import api from '../services/api';
 
+// ── Keyboard navigation helper ───────────────────────────────────────────────
+const focusById = (id, delay = 0) => {
+  setTimeout(() => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.focus();
+      if (typeof el.select === 'function' && el.type !== 'date') el.select();
+    }
+  }, delay);
+};
+
+const onEnter = (nextId, submitFn) => (e) => {
+  if (e.key !== 'Enter') return;
+  // Allow Enter in textareas only if Ctrl/Meta is held
+  if (e.target.tagName === 'TEXTAREA' && !e.ctrlKey && !e.metaKey) return;
+  e.preventDefault();
+  if (nextId) focusById(nextId);
+  else if (submitFn) submitFn();
+};
+
+// ── emptyLine factory ────────────────────────────────────────────────────────
 const emptyLine = () => ({
   id: Date.now() + Math.random(),
   item: null,
@@ -37,6 +58,7 @@ const fmtN = (n) => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigi
 
 export const SaleEntryPage = () => {
   const navigate = useNavigate();
+  const submitBtnRef = useRef(null);
 
   // ── Header fields ──────────────────────────────────────────────────────────
   const [party, setParty]             = useState(null);
@@ -62,7 +84,7 @@ export const SaleEntryPage = () => {
   const [creditOverrideOk, setCreditOverrideOk] = useState(false);
 
   // ── Post-Save & Compliance state ───────────────────────────────────────────
-  const [savedInvoice, setSavedInvoice]     = useState(null); // { id, voucher_no, irn, eway_bill_no, ... }
+  const [savedInvoice, setSavedInvoice]     = useState(null);
   const [showModalId, setShowModalId]       = useState(null);
   const [generatingIrn, setGeneratingIrn]   = useState(false);
   const [generatingEway, setGeneratingEway] = useState(false);
@@ -166,7 +188,7 @@ export const SaleEntryPage = () => {
     }
   };
 
-  const addLine    = () => setLines(prev => [...prev, emptyLine()]);
+  const addLine = () => setLines(prev => [...prev, emptyLine()]);
   const removeLine = (index) => { if (lines.length > 1) setLines(prev => prev.filter((_, i) => i !== index)); };
 
   const updateLine = (index, field, val) => {
@@ -184,6 +206,19 @@ export const SaleEntryPage = () => {
       return copy;
     });
     setCreditOverrideOk(false);
+  };
+
+  // ── Grid keyboard: CGST% Enter → next row or narration (no auto-add) ──
+  const handleGridCgstEnter = (idx) => (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    if (idx < lines.length - 1) {
+      // Move to the next existing row
+      focusById(`sale-item-select-${idx + 1}`);
+    } else {
+      // Last row — jump to narration so user can confirm and save
+      focusById('narration');
+    }
   };
 
   // ── Live totals ────────────────────────────────────────────────────────────
@@ -223,7 +258,7 @@ export const SaleEntryPage = () => {
 
   // ── Submit Credit Sale ─────────────────────────────────────────────────────
   const handleSubmit = async (e) => {
-    e.preventDefault();
+    if (e && e.preventDefault) e.preventDefault();
     setError(''); setSuccess(null);
 
     if (!party) { setError('Please select a Party (customer) from the master list.'); return; }
@@ -286,6 +321,8 @@ export const SaleEntryPage = () => {
       setNarration(''); setOutstandingAdv([]); setSaleOrders([]);
       setCreditStatus(null); setCreditWarning(null); setCreditOverrideOk(false);
       fetchNextVoucherNo();
+      // Focus party field for next entry
+      focusById('sale-party-select', 100);
 
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to save sales entry.');
@@ -333,9 +370,15 @@ export const SaleEntryPage = () => {
           <h1 className="page-title">Credit Sale Entry</h1>
           <p className="page-subtitle">Post grey fabric sale into ledger &amp; customer account</p>
         </div>
+        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+          <kbd style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '4px', padding: '2px 6px', fontFamily: 'monospace' }}>Enter</kbd>
+          <span>to advance fields</span>
+          <kbd style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '4px', padding: '2px 6px', fontFamily: 'monospace', marginLeft: '0.5rem' }}>↑↓</kbd>
+          <span>to navigate dropdowns</span>
+        </div>
       </div>
 
-      {/* ── Saved Invoice Action Panel (Only enabled/visible after save) ── */}
+      {/* ── Saved Invoice Action Panel ── */}
       {savedInvoice && (
         <div style={{
           background:'rgba(30, 41, 59, 0.85)', border:'2px solid var(--accent, #38bdf8)',
@@ -387,7 +430,6 @@ export const SaleEntryPage = () => {
             </div>
           </div>
 
-          {/* Generated badges */}
           {(savedInvoice.irn || savedInvoice.eway_bill_no) && (
             <div style={{ display:'flex', gap:'1rem', flexWrap:'wrap', paddingTop:'0.75rem', borderTop:'1px solid rgba(255,255,255,0.1)', fontSize:'0.82rem' }}>
               {savedInvoice.irn && (
@@ -420,6 +462,7 @@ export const SaleEntryPage = () => {
         {/* ── Header Fields ── */}
         <div className="glass-panel" style={{ padding:'1.5rem', marginBottom:'1.5rem', position:'relative', zIndex:50 }}>
           <div style={{ display:'grid', gridTemplateColumns:'2fr 1fr 1fr', gap:'1rem', marginBottom:'1rem' }}>
+            {/* 1. Party */}
             <SearchSelect
               id="sale-party-select"
               label="Buyer / Party (Sundry Debtor)"
@@ -427,34 +470,65 @@ export const SaleEntryPage = () => {
               queryParams={{ is_party:'true' }}
               value={party}
               onChange={handlePartyChange}
+              onAfterSelect={() => focusById('entry-date')}
               placeholder="Type customer name..."
               getOptionSubtext={o => `[${o.group_name}] GST: ${o.gst_number || 'N/A'} · Limit: ₹${fmtN(o.credit_limit || 0)}`}
               required
             />
+            {/* 2. Invoice Date */}
             <div className="form-group">
               <label className="form-label" htmlFor="entry-date">Invoice Date *</label>
-              <input id="entry-date" type="date" className="form-input" value={entryDate} onChange={e => setEntryDate(e.target.value)} required />
+              <input
+                id="entry-date"
+                type="date"
+                className="form-input"
+                value={entryDate}
+                onChange={e => setEntryDate(e.target.value)}
+                onKeyDown={onEnter('voucher-no')}
+                required
+              />
             </div>
+            {/* 3. Invoice No */}
             <div className="form-group">
               <label className="form-label" htmlFor="voucher-no">Invoice No *</label>
-              <input id="voucher-no" type="text" className="form-input" value={voucherNo} onChange={e => setVoucherNo(e.target.value)} required />
+              <input
+                id="voucher-no"
+                type="text"
+                className="form-input"
+                value={voucherNo}
+                onChange={e => setVoucherNo(e.target.value)}
+                onKeyDown={onEnter('sale-agent-select')}
+                required
+              />
             </div>
           </div>
 
           <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:'1rem' }}>
+            {/* 4. Agent */}
             <SearchSelect
               id="sale-agent-select"
               label="Agent / Broker (optional)"
               endpoint="/agents"
+              createEndpoint="/agents"
+              createEntityName="Agent"
+              allowCreate
               value={agent}
               onChange={setAgent}
-              placeholder="Search agent..."
-              getOptionSubtext={o => `Commission: ${o.commission_pct}%`}
+              onAfterSelect={() => focusById('sale-order-select')}
+              placeholder="Search or type to create agent..."
+              getOptionSubtext={o => o.commission_pct ? `Commission: ${o.commission_pct}%` : ''}
             />
+            {/* 5. Sale Order */}
             <div className="form-group">
               <label className="form-label">Against Sale Order (optional)</label>
-              <select className="form-input" value={saleOrder?.id || ''} onChange={e => handleOrderChange(e.target.value)}
-                id="sale-order-select" disabled={!party}>
+              <select
+                className="form-input"
+                value={saleOrder?.id || ''}
+                onChange={e => handleOrderChange(e.target.value)}
+                onKeyDown={onEnter('sale-transporter-select')}
+                id="sale-order-select"
+                disabled={!party}
+              >
                 <option value="">— No sale order —</option>
                 {saleOrders.map(o => (
                   <option key={o.id} value={o.id}>{o.order_no} · ₹ {fmtN(o.order_value)}</option>
@@ -482,29 +556,48 @@ export const SaleEntryPage = () => {
             <Truck size={16}/> Transporter Details (for e-way bill)
           </h3>
           <div style={{ display:'grid', gridTemplateColumns:'2fr 1fr 1fr', gap:'1rem' }}>
+            {/* 6. Transporter */}
             <SearchSelect
               id="sale-transporter-select"
               label="Transporter (optional)"
               endpoint="/transporters"
+              createEndpoint="/transporters"
+              createEntityName="Transporter"
+              allowCreate
               value={transporter}
               onChange={(t) => {
                 setTransporter(t);
                 if (t?.vehicle_number && !shipVehicle) setShipVehicle(t.vehicle_number);
               }}
-              placeholder="Search transporter..."
+              onAfterSelect={() => focusById('sale-vehicle-no')}
+              placeholder="Search or type to create transporter..."
               getOptionSubtext={o => `Vehicle: ${o.vehicle_number || 'N/A'} · ${o.phone || ''}`}
             />
+            {/* 7. Vehicle No */}
             <div className="form-group">
               <label className="form-label">Vehicle No. (this shipment)</label>
-              <input id="sale-vehicle-no" type="text" className="form-input"
-                value={shipVehicle} onChange={e => setShipVehicle(e.target.value)}
-                placeholder="e.g. GJ05 AB 1234" />
+              <input
+                id="sale-vehicle-no"
+                type="text"
+                className="form-input"
+                value={shipVehicle}
+                onChange={e => setShipVehicle(e.target.value)}
+                onKeyDown={onEnter('sale-lr-no')}
+                placeholder="e.g. GJ05 AB 1234"
+              />
             </div>
+            {/* 8. LR No → goes to first item row */}
             <div className="form-group">
               <label className="form-label">LR / GR Number</label>
-              <input id="sale-lr-no" type="text" className="form-input"
-                value={lrNumber} onChange={e => setLrNumber(e.target.value)}
-                placeholder="e.g. LR-20240701-001" />
+              <input
+                id="sale-lr-no"
+                type="text"
+                className="form-input"
+                value={lrNumber}
+                onChange={e => setLrNumber(e.target.value)}
+                onKeyDown={onEnter('sale-item-select-0')}
+                placeholder="e.g. LR-20240701-001"
+              />
             </div>
           </div>
         </div>
@@ -518,84 +611,170 @@ export const SaleEntryPage = () => {
             </button>
           </div>
           <div style={{ overflowX:'auto' }}>
-            <table className="custom-table" id="sale-lines-table" style={{ minWidth:'1100px' }}>
+            <table className="custom-table" id="sale-lines-table" style={{ minWidth:'1200px', borderCollapse:'collapse', width:'100%' }}>
               <thead>
-                <tr>
-                  <th style={{ width:'22%' }}>Item</th>
-                  <th style={{ width:'7%' }}>Qty</th>
-                  <th style={{ width:'8%' }}>Rate (₹)</th>
-                  <th style={{ width:'7%' }}>Disc %</th>
-                  <th style={{ width:'8%' }}>Disc Amt</th>
-                  <th style={{ width:'8%' }}>Freight</th>
-                  <th style={{ width:'6%' }}>TCS %</th>
-                  <th style={{ width:'6%' }}>HSN</th>
-                  <th style={{ width:'6%' }}>SGST %</th>
-                  <th style={{ width:'6%' }}>CGST %</th>
-                  <th style={{ width:'9%' }}>Taxable (₹)</th>
-                  <th style={{ width:'2%' }}></th>
+                <tr style={{ background:'rgba(0,0,0,0.2)', fontSize:'0.75rem', textTransform:'uppercase', letterSpacing:'0.04em' }}>
+                  <th style={{ width:'20%', textAlign:'left', padding:'0.65rem 0.75rem' }}>Item</th>
+                  <th style={{ width:'5%', textAlign:'center', padding:'0.65rem 0.5rem' }}>Unit</th>
+                  <th style={{ width:'7%', textAlign:'right', padding:'0.65rem 0.5rem' }}>Qty</th>
+                  <th style={{ width:'8%', textAlign:'right', padding:'0.65rem 0.5rem' }}>Rate (₹)</th>
+                  <th style={{ width:'6%', textAlign:'right', padding:'0.65rem 0.5rem' }}>Disc %</th>
+                  <th style={{ width:'7%', textAlign:'right', padding:'0.65rem 0.5rem' }}>Disc Amt</th>
+                  <th style={{ width:'7%', textAlign:'right', padding:'0.65rem 0.5rem' }}>Freight</th>
+                  <th style={{ width:'5%', textAlign:'right', padding:'0.65rem 0.5rem' }}>TCS %</th>
+                  <th style={{ width:'6%', textAlign:'center', padding:'0.65rem 0.5rem' }}>HSN</th>
+                  <th style={{ width:'5%', textAlign:'right', padding:'0.65rem 0.5rem' }}>SGST %</th>
+                  <th style={{ width:'5%', textAlign:'right', padding:'0.65rem 0.5rem' }}>CGST %</th>
+                  <th style={{ width:'10%', textAlign:'right', padding:'0.65rem 0.75rem', color:'var(--accent-primary)' }}>Taxable (₹)</th>
+                  <th style={{ width:'2%', padding:'0.65rem 0.25rem' }}></th>
                 </tr>
               </thead>
               <tbody>
                 {lines.map((line, idx) => {
                   const taxable = computeLineAmt(line);
+                  const inputStyle = { textAlign:'right', padding:'0.4rem 0.5rem', fontSize:'0.82rem' };
                   return (
-                    <tr key={line.id}>
-                      <td style={{ position:'relative' }}>
+                    <tr key={line.id} style={{ borderBottom:'1px solid rgba(255,255,255,0.05)' }}>
+                      {/* Item */}
+                      <td style={{ padding:'0.25rem 0.5rem', verticalAlign:'middle' }}>
                         <SearchSelect
                           id={`sale-item-select-${idx}`}
                           endpoint="/items"
                           value={line.item}
                           onChange={itemObj => updateLine(idx, 'item', itemObj)}
-                          placeholder="Select item..."
-                          getOptionSubtext={o => `Unit: ${o.unit} · HSN: ${o.hsn_code || 'N/A'} · GST: ${o.gst_rate}%`}
+                          onAfterSelect={() => focusById(`sale-qty-input-${idx}`)}
+                          placeholder="Search item..."
+                          getOptionSubtext={o => `${o.unit} · HSN: ${o.hsn_code || 'N/A'} · GST: ${o.gst_rate}%`}
                         />
                       </td>
-                      <td>
-                        <input id={`sale-qty-input-${idx}`} type="number" step="0.01" className="form-input"
-                          value={line.qty} onChange={e => updateLine(idx, 'qty', e.target.value)} required />
+                      {/* Unit badge */}
+                      <td style={{ padding:'0.25rem 0.25rem', textAlign:'center', verticalAlign:'middle' }}>
+                        {line.item?.unit
+                          ? <span style={{ display:'inline-block', fontSize:'0.7rem', fontWeight:600, padding:'2px 6px', borderRadius:'4px', background:'rgba(99,102,241,0.15)', color:'#a5b4fc', whiteSpace:'nowrap' }}>{line.item.unit}</span>
+                          : <span style={{ color:'var(--text-muted)', fontSize:'0.75rem' }}>—</span>}
                       </td>
-                      <td style={{ position:'relative' }}>
-                        <input id={`sale-rate-input-${idx}`} type="number" step="0.01" className="form-input"
-                          value={line.rate} onChange={e => updateLine(idx, 'rate', e.target.value)} required
-                          style={line._rateOverridden ? { borderColor:'#34d399', background:'rgba(16,185,129,0.08)' } : {}} />
+                      {/* Qty */}
+                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                        <input
+                          id={`sale-qty-input-${idx}`}
+                          type="number" step="0.01" min="0" className="form-input"
+                          style={inputStyle}
+                          placeholder="0"
+                          value={line.qty}
+                          onChange={e => updateLine(idx, 'qty', e.target.value)}
+                          onKeyDown={onEnter(`sale-rate-input-${idx}`)}
+                          required
+                        />
+                      </td>
+                      {/* Rate */}
+                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle', position:'relative' }}>
+                        <input
+                          id={`sale-rate-input-${idx}`}
+                          type="number" step="0.01" min="0" className="form-input"
+                          style={line._rateOverridden
+                            ? { ...inputStyle, borderColor:'#34d399', background:'rgba(16,185,129,0.08)' }
+                            : inputStyle}
+                          placeholder="0.00"
+                          value={line.rate}
+                          onChange={e => updateLine(idx, 'rate', e.target.value)}
+                          onKeyDown={onEnter(`sale-disc-pct-${idx}`)}
+                          required
+                        />
                         {line._rateOverridden && (
-                          <Tag size={11} style={{ position:'absolute', top:'50%', right:'6px', transform:'translateY(-50%)', color:'#34d399', pointerEvents:'none' }} title="Rate from Party-wise Rate Master" />
+                          <Tag size={10} style={{ position:'absolute', top:'50%', right:'8px', transform:'translateY(-50%)', color:'#34d399', pointerEvents:'none' }} title="Party-rate master" />
                         )}
                       </td>
-                      <td>
-                        <input id={`sale-disc-pct-${idx}`} type="number" step="0.01" min="0" max="100" className="form-input"
-                          value={line.discount_pct} onChange={e => updateLine(idx, 'discount_pct', e.target.value)} />
+                      {/* Disc % */}
+                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                        <input
+                          id={`sale-disc-pct-${idx}`}
+                          type="number" step="0.01" min="0" max="100" className="form-input"
+                          style={inputStyle}
+                          placeholder="0"
+                          value={line.discount_pct}
+                          onChange={e => updateLine(idx, 'discount_pct', e.target.value)}
+                          onKeyDown={onEnter(`sale-disc-amt-${idx}`)}
+                        />
                       </td>
-                      <td>
-                        <input id={`sale-disc-amt-${idx}`} type="number" step="0.01" min="0" className="form-input"
-                          value={line.discount_amt} onChange={e => updateLine(idx, 'discount_amt', e.target.value)} />
+                      {/* Disc Amt */}
+                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                        <input
+                          id={`sale-disc-amt-${idx}`}
+                          type="number" step="0.01" min="0" className="form-input"
+                          style={inputStyle}
+                          placeholder="0.00"
+                          value={line.discount_amt}
+                          onChange={e => updateLine(idx, 'discount_amt', e.target.value)}
+                          onKeyDown={onEnter(`sale-freight-${idx}`)}
+                        />
                       </td>
-                      <td>
-                        <input id={`sale-freight-${idx}`} type="number" step="0.01" min="0" className="form-input"
-                          value={line.freight} onChange={e => updateLine(idx, 'freight', e.target.value)} />
+                      {/* Freight */}
+                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                        <input
+                          id={`sale-freight-${idx}`}
+                          type="number" step="0.01" min="0" className="form-input"
+                          style={inputStyle}
+                          placeholder="0.00"
+                          value={line.freight}
+                          onChange={e => updateLine(idx, 'freight', e.target.value)}
+                          onKeyDown={onEnter(`sale-tcs-${idx}`)}
+                        />
                       </td>
-                      <td>
-                        <input id={`sale-tcs-${idx}`} type="number" step="0.01" min="0" className="form-input"
-                          value={line.tcs_rate} onChange={e => updateLine(idx, 'tcs_rate', e.target.value)} />
+                      {/* TCS % */}
+                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                        <input
+                          id={`sale-tcs-${idx}`}
+                          type="number" step="0.01" min="0" className="form-input"
+                          style={inputStyle}
+                          placeholder="0"
+                          value={line.tcs_rate}
+                          onChange={e => updateLine(idx, 'tcs_rate', e.target.value)}
+                          onKeyDown={onEnter(`sale-sgst-${idx}`)}
+                        />
                       </td>
-                      <td style={{ fontSize:'0.75rem', color:'var(--text-muted)', fontFamily:'monospace' }}>
-                        {line.item?.hsn_code || '—'}
+                      {/* HSN */}
+                      <td style={{ padding:'0.25rem 0.5rem', textAlign:'center', verticalAlign:'middle' }}>
+                        <span style={{ fontSize:'0.72rem', color:'var(--text-muted)', fontFamily:'monospace' }}>
+                          {line.item?.hsn_code || '—'}
+                        </span>
                       </td>
-                      <td>
-                        <input type="number" step="0.1" className="form-input"
-                          value={line.sgst_rate} onChange={e => updateLine(idx, 'sgst_rate', e.target.value)} />
+                      {/* SGST % */}
+                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                        <input
+                          id={`sale-sgst-${idx}`}
+                          type="number" step="0.1" min="0" className="form-input"
+                          style={inputStyle}
+                          placeholder="0"
+                          value={line.sgst_rate}
+                          onChange={e => updateLine(idx, 'sgst_rate', e.target.value)}
+                          onKeyDown={onEnter(`sale-cgst-${idx}`)}
+                        />
                       </td>
-                      <td>
-                        <input type="number" step="0.1" className="form-input"
-                          value={line.cgst_rate} onChange={e => updateLine(idx, 'cgst_rate', e.target.value)} />
+                      {/* CGST % */}
+                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                        <input
+                          id={`sale-cgst-${idx}`}
+                          type="number" step="0.1" min="0" className="form-input"
+                          style={inputStyle}
+                          placeholder="0"
+                          value={line.cgst_rate}
+                          onChange={e => updateLine(idx, 'cgst_rate', e.target.value)}
+                          onKeyDown={handleGridCgstEnter(idx)}
+                        />
                       </td>
-                      <td style={{ fontFamily:'JetBrains Mono, monospace', fontWeight:600, fontSize:'0.82rem' }}>
-                        ₹ {taxable.toLocaleString('en-IN', { minimumFractionDigits:2 })}
+                      {/* Taxable */}
+                      <td style={{ padding:'0.25rem 0.75rem', textAlign:'right', verticalAlign:'middle' }}>
+                        <span style={{ fontFamily:'JetBrains Mono, monospace', fontWeight:700, fontSize:'0.85rem', color: taxable > 0 ? 'var(--text)' : 'var(--text-muted)' }}>
+                          ₹ {taxable.toLocaleString('en-IN', { minimumFractionDigits:2 })}
+                        </span>
                       </td>
-                      <td>
+                      {/* Delete */}
+                      <td style={{ padding:'0.25rem 0.25rem', textAlign:'center', verticalAlign:'middle' }}>
                         <button type="button" onClick={() => removeLine(idx)} className="clear-btn"
-                          style={{ color:'var(--danger)' }} title="Remove line">
-                          <Trash2 size={16}/>
+                          style={{ color:'var(--danger)', opacity: lines.length === 1 ? 0.3 : 1 }}
+                          title="Remove line" tabIndex={-1}
+                          disabled={lines.length === 1}>
+                          <Trash2 size={15}/>
                         </button>
                       </td>
                     </tr>
@@ -647,10 +826,25 @@ export const SaleEntryPage = () => {
         <div className="transaction-grid">
           <div className="glass-panel" style={{ padding:'1.5rem' }}>
             <div className="form-group">
-              <label className="form-label" htmlFor="narration">Voucher Narration / Terms</label>
-              <textarea id="narration" className="form-textarea" rows={3} value={narration}
+              <label className="form-label" htmlFor="narration">
+                Voucher Narration / Terms
+                <span style={{ fontSize:'0.7rem', color:'var(--text-muted)', marginLeft:'0.5rem' }}>(Enter to save)</span>
+              </label>
+              <textarea
+                id="narration"
+                className="form-textarea"
+                rows={2}
+                value={narration}
                 onChange={e => setNarration(e.target.value)}
-                placeholder="e.g. Grey fabric sales bill. Terms: 30 days credit." />
+                onKeyDown={(e) => {
+                  // Plain Enter OR Ctrl+Enter — both save
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    handleSubmit(e);
+                  }
+                }}
+                placeholder="e.g. Grey fabric sales bill. Terms: 30 days credit. (Shift+Enter for new line)"
+              />
             </div>
             {agent && (
               <div style={{ marginTop:'0.75rem', padding:'0.6rem 0.9rem', background:'rgba(251,191,36,0.08)', borderRadius:'6px', fontSize:'0.82rem', color:'#fbbf24' }}>
@@ -688,13 +882,20 @@ export const SaleEntryPage = () => {
               </div>
             )}
 
-            <button type="submit" className="btn btn-primary"
+            <button
+              ref={submitBtnRef}
+              type="submit"
+              className="btn btn-primary"
               style={{ marginTop:'1rem', width:'100%', opacity: (creditWarning && !creditOverrideOk) ? 0.5 : 1 }}
               disabled={loading || (creditWarning !== null && !creditOverrideOk)}
-              id="save-sale-btn">
+              id="save-sale-btn"
+            >
               <Save size={18}/>
               <span>{loading ? 'Posting Ledger...' : 'Save & Post Ledger'}</span>
             </button>
+            <div style={{ textAlign:'center', fontSize:'0.7rem', color:'var(--text-muted)', marginTop:'0.4rem' }}>
+              or press <kbd style={{ background:'rgba(255,255,255,0.08)', border:'1px solid rgba(255,255,255,0.15)', borderRadius:'3px', padding:'1px 5px', fontFamily:'monospace' }}>Ctrl+Enter</kbd> in Narration
+            </div>
           </div>
         </div>
       </form>
@@ -704,9 +905,7 @@ export const SaleEntryPage = () => {
         <InvoiceViewModal
           invoiceId={showModalId}
           onClose={() => setShowModalId(null)}
-          onUpdate={() => {
-            // Refetch saved invoice details if needed
-          }}
+          onUpdate={() => {}}
         />
       )}
     </div>
