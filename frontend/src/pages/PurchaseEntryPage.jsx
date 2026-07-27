@@ -262,7 +262,7 @@ export const PurchaseEntryPage = () => {
       <form onSubmit={handleSubmit}>
         {/* Header */}
         <div className="glass-panel" style={{ padding:'1.5rem', marginBottom:'1.5rem', position:'relative', zIndex:50 }}>
-          <div style={{ display:'grid', gridTemplateColumns: party ? '2fr 1.5fr 1fr 1fr 1fr' : '2fr 1fr 1fr 1fr', gap:'1rem' }}>
+          <div className="form-grid-3">
             {/* 1. Party */}
             <SearchSelect
               id="purchase-party-select"
@@ -357,8 +357,8 @@ export const PurchaseEntryPage = () => {
               <Plus size={16}/><span>Add Line</span>
             </button>
           </div>
-          <div style={{ overflowX:'auto' }}>
-            <table className="custom-table" id="purchase-lines-table" style={{ minWidth:'1200px', borderCollapse:'collapse', width:'100%' }}>
+          <div className="table-container">
+            <table className="custom-table responsive-table" id="purchase-lines-table" style={{ borderCollapse:'collapse', width:'100%' }}>
               <thead>
                 <tr style={{ background:'rgba(0,0,0,0.2)', fontSize:'0.75rem', textTransform:'uppercase', letterSpacing:'0.04em' }}>
                   <th style={{ width:'20%', textAlign:'left', padding:'0.65rem 0.75rem' }}>Item</th>
@@ -382,7 +382,7 @@ export const PurchaseEntryPage = () => {
                   return (
                     <tr key={line.id} style={{ borderBottom:'1px solid rgba(255,255,255,0.05)' }}>
                       {/* Item */}
-                      <td style={{ padding:'0.25rem 0.5rem', verticalAlign:'middle' }}>
+                      <td className="td-item" data-label="Item" style={{ padding:'0.25rem 0.5rem', verticalAlign:'middle' }}>
                         <SearchSelect
                           id={`pur-item-select-${idx}`}
                           endpoint="/items"
@@ -394,13 +394,13 @@ export const PurchaseEntryPage = () => {
                         />
                       </td>
                       {/* Unit badge */}
-                      <td style={{ padding:'0.25rem 0.25rem', textAlign:'center', verticalAlign:'middle' }}>
+                      <td className="td-unit" data-label="Unit" style={{ padding:'0.25rem 0.25rem', textAlign:'center', verticalAlign:'middle' }}>
                         {line.item?.unit
                           ? <span style={{ display:'inline-block', fontSize:'0.7rem', fontWeight:600, padding:'2px 6px', borderRadius:'4px', background:'rgba(99,102,241,0.15)', color:'#a5b4fc', whiteSpace:'nowrap' }}>{line.item.unit}</span>
                           : <span style={{ color:'var(--text-muted)', fontSize:'0.75rem' }}>—</span>}
                       </td>
                       {/* Qty */}
-                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                      <td className="td-qty" data-label="Qty" style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
                         <input
                           id={`pur-qty-${idx}`}
                           type="number" step="0.01" min="0" className="form-input"
@@ -413,7 +413,7 @@ export const PurchaseEntryPage = () => {
                         />
                       </td>
                       {/* Rate */}
-                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle', position:'relative' }}>
+                      <td className="td-rate" data-label="Rate (₹)" style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle', position:'relative' }}>
                         <input
                           id={`pur-rate-${idx}`}
                           type="number" step="0.01" min="0" className="form-input"
@@ -431,7 +431,7 @@ export const PurchaseEntryPage = () => {
                         )}
                       </td>
                       {/* Disc % */}
-                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                      <td className="td-disc-pct" data-label="Disc %" style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
                         <input
                           id={`pur-disc-pct-${idx}`}
                           type="number" step="0.01" min="0" max="100" className="form-input"
@@ -443,7 +443,7 @@ export const PurchaseEntryPage = () => {
                         />
                       </td>
                       {/* Disc Amt */}
-                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                      <td className="td-disc-amt" data-label="Disc Amt" style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
                         <input
                           id={`pur-disc-amt-${idx}`}
                           type="number" step="0.01" min="0" className="form-input"
@@ -455,7 +455,7 @@ export const PurchaseEntryPage = () => {
                         />
                       </td>
                       {/* Freight */}
-                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                      <td className="td-freight" data-label="Freight" style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
                         <input
                           id={`pur-freight-${idx}`}
                           type="number" step="0.01" min="0" className="form-input"
@@ -467,7 +467,7 @@ export const PurchaseEntryPage = () => {
                         />
                       </td>
                       {/* TCS % */}
-                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                      <td className="td-tcs" data-label="TCS %" style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
                         <input
                           id={`pur-tcs-${idx}`}
                           type="number" step="0.01" min="0" className="form-input"
@@ -479,7 +479,7 @@ export const PurchaseEntryPage = () => {
                         />
                       </td>
                       {/* SGST % */}
-                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                      <td className="td-sgst" data-label="SGST %" style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
                         <input
                           id={`pur-sgst-${idx}`}
                           type="number" step="0.1" min="0" className="form-input"
@@ -491,7 +491,7 @@ export const PurchaseEntryPage = () => {
                         />
                       </td>
                       {/* CGST % */}
-                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                      <td className="td-cgst" data-label="CGST %" style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
                         <input
                           id={`pur-cgst-${idx}`}
                           type="number" step="0.1" min="0" className="form-input"
@@ -503,13 +503,13 @@ export const PurchaseEntryPage = () => {
                         />
                       </td>
                       {/* Taxable */}
-                      <td style={{ padding:'0.25rem 0.75rem', textAlign:'right', verticalAlign:'middle' }}>
+                      <td className="td-taxable" data-label="Taxable (₹)" style={{ padding:'0.25rem 0.75rem', textAlign:'right', verticalAlign:'middle' }}>
                         <span style={{ fontFamily:'JetBrains Mono, monospace', fontWeight:700, fontSize:'0.85rem', color: taxable > 0 ? 'var(--text)' : 'var(--text-muted)' }}>
                           ₹ {taxable.toLocaleString('en-IN', { minimumFractionDigits:2 })}
                         </span>
                       </td>
                       {/* Delete */}
-                      <td style={{ padding:'0.25rem 0.25rem', textAlign:'center', verticalAlign:'middle' }}>
+                      <td className="td-actions" style={{ padding:'0.25rem 0.25rem', textAlign:'center', verticalAlign:'middle' }}>
                         <button type="button" onClick={() => removeLine(idx)} className="clear-btn"
                           style={{ color:'var(--danger)', opacity: lines.length === 1 ? 0.3 : 1 }}
                           title="Remove line" tabIndex={-1}

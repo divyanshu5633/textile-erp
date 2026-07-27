@@ -461,7 +461,7 @@ export const SaleEntryPage = () => {
       <form onSubmit={handleSubmit}>
         {/* ── Header Fields ── */}
         <div className="glass-panel" style={{ padding:'1.5rem', marginBottom:'1.5rem', position:'relative', zIndex:50 }}>
-          <div style={{ display:'grid', gridTemplateColumns:'2fr 1fr 1fr', gap:'1rem', marginBottom:'1rem' }}>
+          <div className="form-grid-3" style={{ marginBottom:'1rem' }}>
             {/* 1. Party */}
             <SearchSelect
               id="sale-party-select"
@@ -503,7 +503,7 @@ export const SaleEntryPage = () => {
             </div>
           </div>
 
-          <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:'1rem' }}>
+          <div className="form-grid-2">
             {/* 4. Agent */}
             <SearchSelect
               id="sale-agent-select"
@@ -555,7 +555,7 @@ export const SaleEntryPage = () => {
           <h3 style={{ fontSize:'0.95rem', fontWeight:600, marginBottom:'1rem', display:'flex', alignItems:'center', gap:'0.5rem', color:'var(--text-muted)' }}>
             <Truck size={16}/> Transporter Details (for e-way bill)
           </h3>
-          <div style={{ display:'grid', gridTemplateColumns:'2fr 1fr 1fr', gap:'1rem' }}>
+          <div className="form-grid-3">
             {/* 6. Transporter */}
             <SearchSelect
               id="sale-transporter-select"
@@ -610,8 +610,8 @@ export const SaleEntryPage = () => {
               <Plus size={16}/><span>Add Line</span>
             </button>
           </div>
-          <div style={{ overflowX:'auto' }}>
-            <table className="custom-table" id="sale-lines-table" style={{ minWidth:'1200px', borderCollapse:'collapse', width:'100%' }}>
+          <div className="table-container">
+            <table className="custom-table responsive-table" id="sale-lines-table" style={{ borderCollapse:'collapse', width:'100%' }}>
               <thead>
                 <tr style={{ background:'rgba(0,0,0,0.2)', fontSize:'0.75rem', textTransform:'uppercase', letterSpacing:'0.04em' }}>
                   <th style={{ width:'20%', textAlign:'left', padding:'0.65rem 0.75rem' }}>Item</th>
@@ -636,7 +636,7 @@ export const SaleEntryPage = () => {
                   return (
                     <tr key={line.id} style={{ borderBottom:'1px solid rgba(255,255,255,0.05)' }}>
                       {/* Item */}
-                      <td style={{ padding:'0.25rem 0.5rem', verticalAlign:'middle' }}>
+                      <td className="td-item" data-label="Item" style={{ padding:'0.25rem 0.5rem', verticalAlign:'middle' }}>
                         <SearchSelect
                           id={`sale-item-select-${idx}`}
                           endpoint="/items"
@@ -648,13 +648,13 @@ export const SaleEntryPage = () => {
                         />
                       </td>
                       {/* Unit badge */}
-                      <td style={{ padding:'0.25rem 0.25rem', textAlign:'center', verticalAlign:'middle' }}>
+                      <td className="td-unit" data-label="Unit" style={{ padding:'0.25rem 0.25rem', textAlign:'center', verticalAlign:'middle' }}>
                         {line.item?.unit
                           ? <span style={{ display:'inline-block', fontSize:'0.7rem', fontWeight:600, padding:'2px 6px', borderRadius:'4px', background:'rgba(99,102,241,0.15)', color:'#a5b4fc', whiteSpace:'nowrap' }}>{line.item.unit}</span>
                           : <span style={{ color:'var(--text-muted)', fontSize:'0.75rem' }}>—</span>}
                       </td>
                       {/* Qty */}
-                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                      <td className="td-qty" data-label="Qty" style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
                         <input
                           id={`sale-qty-input-${idx}`}
                           type="number" step="0.01" min="0" className="form-input"
@@ -667,7 +667,7 @@ export const SaleEntryPage = () => {
                         />
                       </td>
                       {/* Rate */}
-                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle', position:'relative' }}>
+                      <td className="td-rate" data-label="Rate (₹)" style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle', position:'relative' }}>
                         <input
                           id={`sale-rate-input-${idx}`}
                           type="number" step="0.01" min="0" className="form-input"
@@ -685,7 +685,7 @@ export const SaleEntryPage = () => {
                         )}
                       </td>
                       {/* Disc % */}
-                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                      <td className="td-disc-pct" data-label="Disc %" style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
                         <input
                           id={`sale-disc-pct-${idx}`}
                           type="number" step="0.01" min="0" max="100" className="form-input"
@@ -697,7 +697,7 @@ export const SaleEntryPage = () => {
                         />
                       </td>
                       {/* Disc Amt */}
-                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                      <td className="td-disc-amt" data-label="Disc Amt" style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
                         <input
                           id={`sale-disc-amt-${idx}`}
                           type="number" step="0.01" min="0" className="form-input"
@@ -709,7 +709,7 @@ export const SaleEntryPage = () => {
                         />
                       </td>
                       {/* Freight */}
-                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                      <td className="td-freight" data-label="Freight" style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
                         <input
                           id={`sale-freight-${idx}`}
                           type="number" step="0.01" min="0" className="form-input"
@@ -721,7 +721,7 @@ export const SaleEntryPage = () => {
                         />
                       </td>
                       {/* TCS % */}
-                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                      <td className="td-tcs" data-label="TCS %" style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
                         <input
                           id={`sale-tcs-${idx}`}
                           type="number" step="0.01" min="0" className="form-input"
@@ -733,13 +733,13 @@ export const SaleEntryPage = () => {
                         />
                       </td>
                       {/* HSN */}
-                      <td style={{ padding:'0.25rem 0.5rem', textAlign:'center', verticalAlign:'middle' }}>
+                      <td className="td-hsn" data-label="HSN" style={{ padding:'0.25rem 0.5rem', textAlign:'center', verticalAlign:'middle' }}>
                         <span style={{ fontSize:'0.72rem', color:'var(--text-muted)', fontFamily:'monospace' }}>
                           {line.item?.hsn_code || '—'}
                         </span>
                       </td>
                       {/* SGST % */}
-                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                      <td className="td-sgst" data-label="SGST %" style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
                         <input
                           id={`sale-sgst-${idx}`}
                           type="number" step="0.1" min="0" className="form-input"
@@ -751,7 +751,7 @@ export const SaleEntryPage = () => {
                         />
                       </td>
                       {/* CGST % */}
-                      <td style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
+                      <td className="td-cgst" data-label="CGST %" style={{ padding:'0.25rem 0.25rem', verticalAlign:'middle' }}>
                         <input
                           id={`sale-cgst-${idx}`}
                           type="number" step="0.1" min="0" className="form-input"
@@ -763,13 +763,13 @@ export const SaleEntryPage = () => {
                         />
                       </td>
                       {/* Taxable */}
-                      <td style={{ padding:'0.25rem 0.75rem', textAlign:'right', verticalAlign:'middle' }}>
+                      <td className="td-taxable" data-label="Taxable (₹)" style={{ padding:'0.25rem 0.75rem', textAlign:'right', verticalAlign:'middle' }}>
                         <span style={{ fontFamily:'JetBrains Mono, monospace', fontWeight:700, fontSize:'0.85rem', color: taxable > 0 ? 'var(--text)' : 'var(--text-muted)' }}>
                           ₹ {taxable.toLocaleString('en-IN', { minimumFractionDigits:2 })}
                         </span>
                       </td>
                       {/* Delete */}
-                      <td style={{ padding:'0.25rem 0.25rem', textAlign:'center', verticalAlign:'middle' }}>
+                      <td className="td-actions" style={{ padding:'0.25rem 0.25rem', textAlign:'center', verticalAlign:'middle' }}>
                         <button type="button" onClick={() => removeLine(idx)} className="clear-btn"
                           style={{ color:'var(--danger)', opacity: lines.length === 1 ? 0.3 : 1 }}
                           title="Remove line" tabIndex={-1}

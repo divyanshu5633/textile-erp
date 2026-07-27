@@ -116,8 +116,8 @@ export const TrialBalancePage = () => {
           </div>
 
           {/* Trial Balance Table */}
-          <div className="glass-panel" style={{ overflow: 'hidden' }}>
-            <table className="table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <div className="glass-panel table-container">
+            <table className="custom-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead>
                 <tr style={{ background: 'rgba(0, 0, 0, 0.2)', textTransform: 'uppercase', fontSize: '0.75rem', letterSpacing: '0.05em' }}>
                   <th style={{ padding: '1rem', textAlign: 'left' }}>Account Name</th>

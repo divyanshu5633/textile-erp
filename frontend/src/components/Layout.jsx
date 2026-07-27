@@ -1,5 +1,5 @@
-import React from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import React, { useState, useEffect } from 'react';
+import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { 
   LayoutDashboard, 
@@ -26,11 +26,20 @@ import {
   Receipt,
   Tag,
   Truck,
+  Menu,
+  X,
 } from 'lucide-react';
 
 export const Layout = () => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+
+  // Close sidebar drawer automatically when navigating to a new route
+  useEffect(() => {
+    setIsSidebarOpen(false);
+  }, [location.pathname]);
 
   const handleLogout = () => {
     logout();
@@ -39,7 +48,14 @@ export const Layout = () => {
 
   return (
     <div className="app-layout">
-      <aside className="sidebar">
+      {/* Mobile Backdrop Overlay */}
+      <div 
+        className={`sidebar-overlay ${isSidebarOpen ? 'active' : ''}`} 
+        onClick={() => setIsSidebarOpen(false)}
+        aria-hidden="true"
+      />
+
+      <aside className={`sidebar ${isSidebarOpen ? 'open' : ''}`}>
         <div className="sidebar-brand">
           <div className="brand-icon">T</div>
           <div>
@@ -200,8 +216,18 @@ export const Layout = () => {
 
       <main className="main-content">
         <header className="header">
-          <div style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
-            Single Ledger Engine • Live Synced Database
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+            <button 
+              className="mobile-menu-btn" 
+              id="mobile-menu-toggle"
+              onClick={() => setIsSidebarOpen(!isSidebarOpen)}
+              aria-label="Toggle Navigation Menu"
+            >
+              {isSidebarOpen ? <X size={20} /> : <Menu size={20} />}
+            </button>
+            <div style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
+              Single Ledger Engine • Live Synced
+            </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
             <span className="badge badge-success">Postgres Connected</span>
@@ -215,3 +241,4 @@ export const Layout = () => {
     </div>
   );
 };
+

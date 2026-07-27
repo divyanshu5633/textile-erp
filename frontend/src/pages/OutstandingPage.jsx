@@ -183,7 +183,8 @@ export const OutstandingPage = () => {
         <span style={{ fontWeight: 700 }}>Total: {formatCurrency(totalAmount)}</span>
       </div>
 
-      <table className="table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+      <div className="table-container">
+        <table className="custom-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
         <thead>
           <tr style={{ background: 'rgba(0, 0, 0, 0.2)', fontSize: '0.75rem', textTransform: 'uppercase' }}>
             <th style={{ padding: '0.85rem 1rem', textAlign: 'left' }}>Party Name</th>
@@ -280,6 +281,7 @@ export const OutstandingPage = () => {
           )}
         </tbody>
       </table>
+      </div>
     </div>
   );
 

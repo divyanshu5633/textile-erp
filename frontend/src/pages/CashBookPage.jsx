@@ -112,7 +112,7 @@ export const CashBookPage = () => {
 
       {/* ── Filter Bar ── */}
       <div className="glass-panel" style={{ padding: '1.25rem', marginBottom: '1.5rem' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 2fr 1fr 1fr 1.5fr', gap: '1rem', alignItems: 'flex-end' }}>
+        <div className="form-grid-4" style={{ alignItems: 'flex-end' }}>
           {/* Account Filter */}
           <div className="form-group" style={{ marginBottom: 0 }}>
             <label className="form-label" htmlFor="cash-account-filter">Cash Account</label>

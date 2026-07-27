@@ -162,7 +162,7 @@ export const CashReceiptPage = () => {
           <h3 style={{ fontSize: '0.85rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-muted)', marginBottom: '1rem' }}>
             Cash Voucher Details
           </h3>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+          <div className="form-grid-2">
             <div className="form-group">
               <label className="form-label">
                 <CalendarDays size={14} style={{ display: 'inline', marginRight: '0.3rem' }} />

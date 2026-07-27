@@ -87,8 +87,9 @@ app.use((err, _req, res, _next) => {
   res.status(500).json({ error: "Internal server error.", detail: err.message });
 });
 
-app.listen(PORT, () => {
+app.listen(PORT, '0.0.0.0', () => {
   console.log(`[server] Textile ERP backend  →  http://localhost:${PORT}`);
+  console.log(`[server] Network access       →  http://192.168.29.107:${PORT}`);
   console.log(`[server] Health check         →  GET /health`);
 });
 
