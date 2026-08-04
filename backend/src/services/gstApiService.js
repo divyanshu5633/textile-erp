@@ -75,9 +75,71 @@ class GstApiService {
       };
     }
 
-    // Future Live GSP integration branch
     throw new Error("Live GST API integration is not configured. Please set GST_API_MODE=mock.");
+  }
+
+  /**
+   * Cancel an E-Invoice (IRN) at the IRP portal
+   *
+   * Real IRP accepts exactly 4 reason codes:
+   *   1 → Duplicate
+   *   2 → Data Entry Mistake
+   *   3 → Order Cancelled
+   *   4 → Others
+   *
+   * @param {Object} invoice - Invoice with irn, voucher_no
+   * @param {string} reasonCode - One of: 'DUPLICATE','GSTIN_ERROR','ORDER_CANCELLED','OTHER'
+   * @returns {Promise<Object>} Cancellation confirmation
+   */
+  async cancelEInvoice(invoice, reasonCode) {
+    const VALID_REASONS = {
+      DUPLICATE:        { code: 1, label: 'Duplicate' },
+      GSTIN_ERROR:      { code: 2, label: 'Data Entry Mistake (GSTIN/Value Error)' },
+      ORDER_CANCELLED:  { code: 3, label: 'Order Cancelled' },
+      OTHER:            { code: 4, label: 'Others' },
+    };
+
+    if (!VALID_REASONS[reasonCode]) {
+      throw new Error(
+        `Invalid cancellation reason '${reasonCode}'. ` +
+        `Must be one of: ${Object.keys(VALID_REASONS).join(', ')}.`
+      );
+    }
+
+    if (!invoice.irn) {
+      throw new Error('Cannot cancel: no IRN found on this invoice.');
+    }
+
+    if (this.mode === 'mock') {
+      const reason = VALID_REASONS[reasonCode];
+      const now = new Date();
+
+      // Simulate a brief network delay for realism
+      await new Promise((resolve) => setTimeout(resolve, 80));
+
+      return {
+        success:            true,
+        mode:               'mock',
+        irn:                invoice.irn,
+        cancel_date:        now.toISOString(),
+        cancel_reason_code: reason.code,
+        cancel_reason_label:reason.label,
+        status:             'CANCELLED',
+        portal_ack:         `MOCK-CANCEL-${Date.now()}`,
+      };
+    }
+
+    throw new Error('Live GST API integration is not configured. Please set GST_API_MODE=mock.');
   }
 }
 
+// ── Public reason-code reference (used by route layer for validation) ──────────
+GstApiService.CANCEL_REASONS = {
+  DUPLICATE:       { code: 1, label: 'Duplicate Invoice' },
+  GSTIN_ERROR:     { code: 2, label: 'Data Entry Mistake (GSTIN / Value Error)' },
+  ORDER_CANCELLED: { code: 3, label: 'Order Cancelled by Buyer' },
+  OTHER:           { code: 4, label: 'Others' },
+};
+
 module.exports = new GstApiService();
+

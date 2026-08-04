@@ -15,6 +15,7 @@ import { ItemFormPage } from './pages/ItemFormPage';
 import { ItemGroupListPage } from './pages/ItemGroupListPage';
 import { PurchaseEntryPage } from './pages/PurchaseEntryPage';
 import { SaleEntryPage } from './pages/SaleEntryPage';
+import { CreditDebitNotePage } from './pages/CreditDebitNotePage';
 import { CashReceiptPage } from './pages/CashReceiptPage';
 import { CashPaymentPage } from './pages/CashPaymentPage';
 import { BankReceiptPage } from './pages/BankReceiptPage';
@@ -87,6 +88,7 @@ export function App() {
             {/* Transactions — Cash & Bank Books */}
             <Route path="transactions/purchase" element={<PurchaseEntryPage />} />
             <Route path="transactions/sale" element={<SaleEntryPage />} />
+            <Route path="transactions/credit-note" element={<CreditDebitNotePage />} />
             <Route path="transactions/cash-receipt" element={<CashReceiptPage />} />
             <Route path="transactions/cash-payment" element={<CashPaymentPage />} />
             <Route path="transactions/bank-receipt" element={<BankReceiptPage />} />

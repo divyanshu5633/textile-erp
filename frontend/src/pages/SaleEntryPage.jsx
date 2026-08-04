@@ -2,6 +2,8 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { SearchSelect } from '../components/SearchSelect';
 import { InvoiceViewModal } from '../components/InvoiceViewModal';
+import { IrnBanner } from '../components/IrnBanner';
+import { CancelBillModal } from '../components/CancelBillModal';
 import {
   Plus, Trash2, Save, TrendingUp, CheckCircle2, AlertCircle,
   ArrowUpCircle, Tag, Truck, ShieldAlert, FileCheck, Printer, Eye, RefreshCw
@@ -86,6 +88,7 @@ export const SaleEntryPage = () => {
   // ── Post-Save & Compliance state ───────────────────────────────────────────
   const [savedInvoice, setSavedInvoice]     = useState(null);
   const [showModalId, setShowModalId]       = useState(null);
+  const [cancelModalInvoiceId, setCancelModalInvoiceId] = useState(null);
   const [generatingIrn, setGeneratingIrn]   = useState(false);
   const [generatingEway, setGeneratingEway] = useState(false);
 
@@ -339,6 +342,8 @@ export const SaleEntryPage = () => {
         ...prev,
         irn: res.data.irn,
         ack_no: res.data.ack_no,
+        irn_generated_at: res.data.irn_generated_at || new Date().toISOString(),
+        irn_status: res.data.irn_status || 'GENERATED',
       }));
       setSuccess(`✅ E-Invoice (IRN) generated: ${res.data.irn.slice(0, 16)}…`);
     } catch (err) {
@@ -427,8 +432,23 @@ export const SaleEntryPage = () => {
               >
                 <Eye size={16}/><span>View &amp; Print Invoice</span>
               </button>
+
+              <button
+                id="btn-cancel-saved-invoice"
+                type="button"
+                onClick={() => setCancelModalInvoiceId(savedInvoice.id)}
+                className="btn btn-secondary btn-sm"
+                style={{ borderColor: '#ef4444', color: '#ef4444' }}
+              >
+                <span>Cancel Bill</span>
+              </button>
             </div>
           </div>
+
+          <IrnBanner
+            invoice={savedInvoice}
+            onOpenCancelModal={() => setCancelModalInvoiceId(savedInvoice.id)}
+          />
 
           {(savedInvoice.irn || savedInvoice.eway_bill_no) && (
             <div style={{ display:'flex', gap:'1rem', flexWrap:'wrap', paddingTop:'0.75rem', borderTop:'1px solid rgba(255,255,255,0.1)', fontSize:'0.82rem' }}>
@@ -900,12 +920,26 @@ export const SaleEntryPage = () => {
         </div>
       </form>
 
+      {savedInvoice?.irn && <IrnBanner invoice={savedInvoice} />}
+
       {/* Invoice Printable View Modal */}
       {showModalId && (
         <InvoiceViewModal
-          invoiceId={showModalId}
+          journalEntryId={showModalId}
           onClose={() => setShowModalId(null)}
-          onUpdate={() => {}}
+        />
+      )}
+
+      {cancelModalInvoiceId && (
+        <CancelBillModal
+          invoiceId={cancelModalInvoiceId}
+          onClose={() => setCancelModalInvoiceId(null)}
+          onSuccess={(res) => {
+            setSuccess(`✅ ${res.message}`);
+            if (savedInvoice?.id === cancelModalInvoiceId) {
+              setSavedInvoice((prev) => prev ? { ...prev, irn_status: 'CANCELLED', cancelled_at: new Date().toISOString() } : null);
+            }
+          }}
         />
       )}
     </div>

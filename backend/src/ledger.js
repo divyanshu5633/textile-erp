@@ -120,8 +120,10 @@ async function postJournal(client, entry, lines) {
        (entry_date, voucher_type, voucher_no, narration, created_by, created_by_user_id,
         agent_id, sale_order_id, purchase_order_id,
         transporter_id, vehicle_number, lr_number, bill_type,
-        payment_mode, ref_no, bank_name, cheque_date, cheque_status, card_last4, card_approval_code, company_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
+        payment_mode, ref_no, bank_name, cheque_date, cheque_status, card_last4, card_approval_code,
+        original_invoice_id, note_type,
+        company_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
      RETURNING id`,
     [
       entry.entry_date,
@@ -144,6 +146,8 @@ async function postJournal(client, entry, lines) {
       entry.cheque_status ?? null,
       entry.card_last4 ?? null,
       entry.card_approval_code ?? null,
+      entry.original_invoice_id ?? null,
+      entry.note_type ?? null,
       companyId,
     ]
   );

@@ -130,6 +130,10 @@ export const Layout = () => {
           <TrendingUp size={18} />
           <span>Credit Sale</span>
         </NavLink>
+        <NavLink to="/transactions/credit-note" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <FileText size={18} />
+          <span>Credit Note / Debit Note</span>
+        </NavLink>
 
         <div className="nav-section-title">Cash Book</div>
         <NavLink to="/transactions/cash-receipt" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>

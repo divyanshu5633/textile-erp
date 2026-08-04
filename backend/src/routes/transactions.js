@@ -37,10 +37,13 @@ router.get("/next-voucher-no", requireAuth(), async (req, res, next) => {
   try {
     const type = req.query.voucher_type || "Purchase";
     const prefixMap = {
-      Purchase : "PUR-",
-      Sale     : "SAL-",
-      Receipt  : "RCT-",
-      Payment  : "PMT-",
+      Purchase      : "PUR-",
+      Sale          : "SAL-",
+      Receipt       : "RCT-",
+      Payment       : "PMT-",
+      "Credit Note" : "CN-",
+      "Debit Note"  : "DN-",
+      Cancellation  : "CANC-",
     };
     const prefix = prefixMap[type] || `${type.slice(0, 3).toUpperCase()}-`;
 
@@ -1216,6 +1219,476 @@ router.post("/payment", requireAuth("admin", "office", "billing"), async (req, r
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
     if (err.message.includes("unbalanced")) {
+      return res.status(422).json({ error: err.message });
+    }
+    next(err);
+  } finally {
+    client.release();
+  }
+});
+
+// ─── GET /api/transactions/sale/:id/cancel-eligibility ───────────────────────
+/**
+ * Returns whether a sale invoice can be cancelled at the IRP, and if not,
+ * what the user should do instead (issue a credit note).
+ *
+ * Response shape:
+ *   { can_cancel, reason, directive, irn, irn_generated_at,
+ *     cancel_deadline, has_eway_bill, time_remaining_ms }
+ */
+router.get("/sale/:id/cancel-eligibility", requireAuth(), async (req, res, next) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT id, voucher_type, voucher_no, entry_date,
+              irn, irn_status, irn_generated_at,
+              eway_bill_no, eway_bill_status,
+              cancelled_at
+       FROM journal_entries
+       WHERE id = $1 AND company_id = $2`,
+      [req.params.id, req.companyId]
+    );
+    if (!rows.length) return res.status(404).json({ error: "Invoice not found." });
+
+    const inv = rows[0];
+
+    // Already cancelled
+    if (inv.cancelled_at) {
+      return res.json({
+        can_cancel:       false,
+        reason:           "already_cancelled",
+        directive:        null,
+        irn:              inv.irn,
+        irn_generated_at: inv.irn_generated_at,
+        cancel_deadline:  null,
+        has_eway_bill:    Boolean(inv.eway_bill_no),
+        time_remaining_ms:0,
+      });
+    }
+
+    // No IRN — simple cancel always allowed
+    if (!inv.irn) {
+      return res.json({
+        can_cancel:       true,
+        reason:           "no_irn",
+        directive:        "cancel",
+        irn:              null,
+        irn_generated_at: null,
+        cancel_deadline:  null,
+        has_eway_bill:    false,
+        time_remaining_ms:null,
+      });
+    }
+
+    const hasEway    = Boolean(inv.eway_bill_no && inv.eway_bill_status === "GENERATED");
+    const generatedAt = new Date(inv.irn_generated_at);
+    const deadline    = new Date(generatedAt.getTime() + 24 * 60 * 60 * 1000);
+    const now         = new Date();
+    const remaining   = deadline - now;
+    const withinWindow = remaining > 0;
+
+    if (hasEway) {
+      return res.json({
+        can_cancel:       false,
+        reason:           "eway_bill_exists",
+        directive:        "credit_note",
+        irn:              inv.irn,
+        irn_generated_at: inv.irn_generated_at,
+        cancel_deadline:  deadline.toISOString(),
+        has_eway_bill:    true,
+        time_remaining_ms:Math.max(0, remaining),
+      });
+    }
+
+    if (!withinWindow) {
+      return res.json({
+        can_cancel:       false,
+        reason:           "irn_window_expired",
+        directive:        "credit_note",
+        irn:              inv.irn,
+        irn_generated_at: inv.irn_generated_at,
+        cancel_deadline:  deadline.toISOString(),
+        has_eway_bill:    false,
+        time_remaining_ms:0,
+      });
+    }
+
+    // IRN within 24h, no e-way bill — cancel is allowed
+    return res.json({
+      can_cancel:       true,
+      reason:           "irn_within_window",
+      directive:        "cancel",
+      irn:              inv.irn,
+      irn_generated_at: inv.irn_generated_at,
+      cancel_deadline:  deadline.toISOString(),
+      has_eway_bill:    false,
+      time_remaining_ms:Math.max(0, remaining),
+    });
+  } catch (err) { next(err); }
+});
+
+// ─── POST /api/transactions/sale/:id/cancel ───────────────────────────────────
+/**
+ * Cancel a Sale invoice.
+ * Body: { reason_code: 'DUPLICATE'|'GSTIN_ERROR'|'ORDER_CANCELLED'|'OTHER' }
+ *
+ * Rules (enforced in order):
+ *  1. Already cancelled → 409
+ *  2. Has e-way bill    → 403 (use credit note)
+ *  3. Has IRN and window expired → 403 (use credit note)
+ *  4. Has IRN and within 24h → mock IRP cancel, then reversal
+ *  5. No IRN → straight reversal
+ */
+router.post("/sale/:id/cancel", requireAuth("admin", "office", "billing"), async (req, res, next) => {
+  const client = await pool.connect();
+  try {
+    const { reason_code } = req.body;
+
+    // Fetch the invoice
+    const { rows } = await client.query(
+      `SELECT je.*,
+              COALESCE(json_agg(json_build_object(
+                'account_id',    jl.account_id,
+                'debit_amount',  jl.debit_amount,
+                'credit_amount', jl.credit_amount
+              )) FILTER (WHERE jl.id IS NOT NULL), '[]') AS journal_lines
+       FROM journal_entries je
+       LEFT JOIN journal_lines jl ON jl.journal_entry_id = je.id
+       WHERE je.id = $1 AND je.company_id = $2 AND je.voucher_type = 'Sale'
+       GROUP BY je.id`,
+      [req.params.id, req.companyId]
+    );
+    if (!rows.length) return res.status(404).json({ error: "Sale invoice not found." });
+
+    const inv = rows[0];
+
+    // 1. Already cancelled
+    if (inv.cancelled_at) {
+      return res.status(409).json({ error: "Invoice is already cancelled.", cancelled_at: inv.cancelled_at });
+    }
+
+    const hasEway    = Boolean(inv.eway_bill_no && inv.eway_bill_status === "GENERATED");
+    const hasIrn     = Boolean(inv.irn);
+    const generatedAt = hasIrn ? new Date(inv.irn_generated_at) : null;
+    const deadline    = generatedAt ? new Date(generatedAt.getTime() + 24 * 60 * 60 * 1000) : null;
+    const withinWindow = deadline ? (new Date() < deadline) : true;
+
+    // 2. E-way bill blocks cancel
+    if (hasEway) {
+      return res.status(403).json({
+        error:     "Cannot cancel: an E-Way Bill has already been generated for this invoice.",
+        directive: "credit_note",
+        code:      "EWB_BLOCKS_CANCEL",
+      });
+    }
+
+    // 3. IRN window expired
+    if (hasIrn && !withinWindow) {
+      return res.status(403).json({
+        error:           `Cannot cancel: the 24-hour IRN cancellation window closed on ${deadline.toISOString()}.`,
+        directive:       "credit_note",
+        code:            "IRN_WINDOW_EXPIRED",
+        cancel_deadline: deadline.toISOString(),
+      });
+    }
+
+    // 4. IRN within 24h — require reason_code, call mock IRP
+    if (hasIrn && withinWindow) {
+      if (!reason_code) {
+        return res.status(400).json({
+          error:        "reason_code is required for cancelling an invoice with an IRN.",
+          valid_reasons: Object.keys(gstApiService.constructor.CANCEL_REASONS || {
+            DUPLICATE: 1, GSTIN_ERROR: 2, ORDER_CANCELLED: 3, OTHER: 4,
+          }),
+        });
+      }
+      // Mock IRP call (validates reason_code internally)
+      await gstApiService.cancelEInvoice(inv, reason_code);
+    }
+
+    // ── Post the reversing journal entry ──────────────────────────────────────
+    await client.query("BEGIN");
+
+    const revLines = inv.journal_lines.map((l) => ({
+      account_id:    l.account_id,
+      debit_amount:  parseFloat(l.credit_amount),  // swap Dr ↔ Cr
+      credit_amount: parseFloat(l.debit_amount),
+    }));
+
+    // Generate a cancellation voucher number
+    const { rows: vnoRows } = await client.query(
+      `SELECT voucher_no FROM journal_entries WHERE voucher_type = 'Cancellation' AND company_id = $1`,
+      [req.companyId]
+    );
+    let maxCancNum = 0;
+    for (const r of vnoRows) {
+      const n = parseInt((r.voucher_no || "").replace("CANC-", ""), 10);
+      if (!isNaN(n) && n > maxCancNum) maxCancNum = n;
+    }
+    const cancVoucherNo = `CANC-${String(maxCancNum + 1).padStart(4, "0")}`;
+
+    const { postJournal } = require("../ledger");
+    const revResult = await postJournal(
+      client,
+      {
+        entry_date:         inv.entry_date,
+        voucher_type:       "Cancellation",
+        voucher_no:         cancVoucherNo,
+        narration:          `Cancellation of ${inv.voucher_no}${
+          reason_code ? ` — ${reason_code.replace(/_/g, ' ')}` : ''
+        }`,
+        created_by:         req.user?.name  || "system",
+        created_by_user_id: req.user?.sub   || null,
+        company_id:         req.companyId,
+      },
+      revLines
+    );
+
+    // Mark the original invoice as cancelled
+    await client.query(
+      `UPDATE journal_entries SET
+         cancelled_at        = NOW(),
+         cancelled_by        = $1,
+         cancellation_reason = $2,
+         reversal_entry_id   = $3,
+         irn_status          = CASE WHEN irn IS NOT NULL THEN 'CANCELLED' ELSE irn_status END
+       WHERE id = $4`,
+      [
+        req.user?.name || "system",
+        reason_code || null,
+        revResult.journalEntryId,
+        inv.id,
+      ]
+    );
+
+    // Back-link the reversal entry to the original
+    await client.query(
+      `UPDATE journal_entries SET original_invoice_id = $1 WHERE id = $2`,
+      [inv.id, revResult.journalEntryId]
+    );
+
+    await client.query("COMMIT");
+
+    res.status(201).json({
+      success:           true,
+      cancelled_invoice: inv.voucher_no,
+      reversal_entry_id: revResult.journalEntryId,
+      reversal_voucher:  cancVoucherNo,
+      irn_cancelled:     hasIrn,
+      message:           `Invoice ${inv.voucher_no} cancelled. Reversal journal ${cancVoucherNo} posted.`,
+    });
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    if (err.message?.includes("unbalanced")) {
+      return res.status(422).json({ error: err.message });
+    }
+    next(err);
+  } finally {
+    client.release();
+  }
+});
+
+// ─── POST /api/transactions/credit-note ───────────────────────────────────────
+/**
+ * Issue a Credit Note or Debit Note against an original sale invoice.
+ *
+ * Body:
+ * {
+ *   entry_date:           'YYYY-MM-DD',
+ *   voucher_no:           'CN-0001',
+ *   narration:            '...',
+ *   original_invoice_id:  <journal_entry_id of original Sale>,
+ *   party_id:             <account_id of party>,
+ *   note_type:            'Credit Note' | 'Debit Note',
+ *   lines: [
+ *     { item_id, qty, rate, discount_pct, discount_amt, freight,
+ *       tcs_rate, sgst_rate, cgst_rate, igst_rate }
+ *   ]
+ * }
+ *
+ * Journal posting:
+ *   Credit Note (reduces party receivable):
+ *     Dr. Sales Account   (credit amount)
+ *     Dr. Output SGST/CGST/IGST Payable
+ *     Cr. Party (Sundry Debtor)
+ *
+ *   Debit Note (increases party receivable — e.g. rate revision upward):
+ *     Dr. Party (Sundry Debtor)
+ *     Cr. Sales Account
+ *     Cr. Output SGST/CGST/IGST Payable
+ */
+router.post("/credit-note", requireAuth("admin", "office", "billing"), async (req, res, next) => {
+  const client = await pool.connect();
+  try {
+    const {
+      entry_date, voucher_no, narration,
+      original_invoice_id, party_id,
+      note_type = "Credit Note",
+      lines,
+    } = req.body;
+
+    if (!entry_date || !voucher_no || !original_invoice_id || !party_id ||
+        !Array.isArray(lines) || !lines.length) {
+      return res.status(400).json({
+        error: "entry_date, voucher_no, original_invoice_id, party_id, and lines[] are required.",
+      });
+    }
+
+    if (note_type !== "Credit Note" && note_type !== "Debit Note") {
+      return res.status(400).json({ error: "note_type must be 'Credit Note' or 'Debit Note'." });
+    }
+
+    // Validate original invoice belongs to same company
+    const { rows: origRows } = await pool.query(
+      `SELECT id, voucher_no, voucher_type FROM journal_entries
+       WHERE id = $1 AND company_id = $2`,
+      [original_invoice_id, req.companyId]
+    );
+    if (!origRows.length) {
+      return res.status(400).json({ error: "Original invoice not found or belongs to a different company." });
+    }
+
+    // ── Compute totals ──────────────────────────────────────────────────────
+    const round4 = (n) => Math.round(n * 10000) / 10000;
+    let subtotal = 0, totalSGST = 0, totalCGST = 0, totalIGST = 0, totalTCS = 0;
+
+    const computedLines = lines.map((line) => {
+      const qty       = parseFloat(line.qty          || 0);
+      const rate      = parseFloat(line.rate         || 0);
+      const discPct   = parseFloat(line.discount_pct || 0);
+      const discAmt   = parseFloat(line.discount_amt || 0);
+      const freight   = parseFloat(line.freight      || 0);
+      const tcsRate   = parseFloat(line.tcs_rate     || 0);
+      const sgstRate  = parseFloat(line.sgst_rate    || 0);
+      const cgstRate  = parseFloat(line.cgst_rate    || 0);
+      const igstRate  = parseFloat(line.igst_rate    || 0);
+
+      const base      = qty * rate;
+      const taxable   = round4(base * (1 - discPct / 100) - discAmt + freight);
+      const sgstAmt   = round4(taxable * sgstRate  / 100);
+      const cgstAmt   = round4(taxable * cgstRate  / 100);
+      const igstAmt   = round4(taxable * igstRate  / 100);
+      const gstAmt    = sgstAmt + cgstAmt + igstAmt;
+      const tcsAmt    = round4((taxable + gstAmt) * tcsRate / 100);
+      const lineTotal = round4(taxable + gstAmt + tcsAmt);
+
+      subtotal  += taxable; totalSGST += sgstAmt;
+      totalCGST += cgstAmt; totalIGST += igstAmt; totalTCS += tcsAmt;
+
+      return {
+        ...line, qty, rate, discPct, discAmt, freight, tcsRate,
+        sgstRate, cgstRate, igstRate,
+        taxable, sgstAmt, cgstAmt, igstAmt, tcsAmt, lineTotal,
+      };
+    });
+
+    subtotal  = round4(subtotal);
+    totalSGST = round4(totalSGST); totalCGST = round4(totalCGST);
+    totalIGST = round4(totalIGST); totalTCS  = round4(totalTCS);
+    const grandTotal = round4(subtotal + totalSGST + totalCGST + totalIGST + totalTCS);
+
+    await client.query("BEGIN");
+    const cid = req.companyId;
+
+    const salesAccId = await findOrCreateSystemAccount(
+      client, "Sales Account", "Sales Accounts", cid
+    );
+
+    let journalLines;
+    if (note_type === "Credit Note") {
+      // Dr. Sales (reduce revenue), Dr. GST payables (reduce liability), Cr. Party
+      journalLines = [
+        { account_id: salesAccId, debit_amount: subtotal,   credit_amount: 0 },
+      ];
+      if (totalSGST > 0) {
+        const sgstId = await findOrCreateSystemAccount(client, "Output SGST Payable", "Current Liabilities", cid);
+        journalLines.push({ account_id: sgstId, debit_amount: totalSGST, credit_amount: 0 });
+      }
+      if (totalCGST > 0) {
+        const cgstId = await findOrCreateSystemAccount(client, "Output CGST Payable", "Current Liabilities", cid);
+        journalLines.push({ account_id: cgstId, debit_amount: totalCGST, credit_amount: 0 });
+      }
+      if (totalIGST > 0) {
+        const igstId = await findOrCreateSystemAccount(client, "Output IGST Payable", "Current Liabilities", cid);
+        journalLines.push({ account_id: igstId, debit_amount: totalIGST, credit_amount: 0 });
+      }
+      if (totalTCS > 0) {
+        const tcsId = await findOrCreateSystemAccount(client, "TCS Payable", "Current Liabilities", cid);
+        journalLines.push({ account_id: tcsId, debit_amount: totalTCS, credit_amount: 0 });
+      }
+      journalLines.push({ account_id: party_id, debit_amount: 0, credit_amount: grandTotal });
+    } else {
+      // Debit Note: Dr. Party, Cr. Sales + GST
+      journalLines = [
+        { account_id: party_id, debit_amount: grandTotal, credit_amount: 0 },
+        { account_id: salesAccId, debit_amount: 0, credit_amount: subtotal },
+      ];
+      if (totalSGST > 0) {
+        const sgstId = await findOrCreateSystemAccount(client, "Output SGST Payable", "Current Liabilities", cid);
+        journalLines.push({ account_id: sgstId, debit_amount: 0, credit_amount: totalSGST });
+      }
+      if (totalCGST > 0) {
+        const cgstId = await findOrCreateSystemAccount(client, "Output CGST Payable", "Current Liabilities", cid);
+        journalLines.push({ account_id: cgstId, debit_amount: 0, credit_amount: totalCGST });
+      }
+      if (totalIGST > 0) {
+        const igstId = await findOrCreateSystemAccount(client, "Output IGST Payable", "Current Liabilities", cid);
+        journalLines.push({ account_id: igstId, debit_amount: 0, credit_amount: totalIGST });
+      }
+    }
+
+    const { postJournal } = require("../ledger");
+    const result = await postJournal(
+      client,
+      {
+        entry_date,
+        voucher_type:         note_type,
+        voucher_no,
+        narration:            narration || `${note_type} against ${origRows[0].voucher_no}`,
+        created_by:           req.user?.name || "system",
+        created_by_user_id:   req.user?.sub  || null,
+        original_invoice_id,
+        note_type,
+        company_id:           cid,
+      },
+      journalLines
+    );
+
+    // Write sales_invoice_lines (reuse same table; linked via journal_entry_id)
+    for (const line of computedLines) {
+      await client.query(
+        `INSERT INTO sales_invoice_lines
+           (journal_entry_id, item_id, qty, rate,
+            discount_pct, discount_amt, freight, tcs_rate,
+            sgst_rate, cgst_rate, igst_rate,
+            taxable_amt, sgst_amt, cgst_amt, igst_amt, tcs_amt, line_total, company_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+        [
+          result.journalEntryId, line.item_id,
+          line.qty, line.rate,
+          line.discPct, line.discAmt, line.freight, line.tcsRate,
+          line.sgstRate, line.cgstRate, line.igstRate,
+          line.taxable, line.sgstAmt, line.cgstAmt, line.igstAmt, line.tcsAmt, line.lineTotal,
+          cid,
+        ]
+      );
+    }
+
+    await client.query("COMMIT");
+
+    res.status(201).json({
+      journal_entry_id:    result.journalEntryId,
+      note_type,
+      voucher_no,
+      original_invoice:    origRows[0].voucher_no,
+      original_invoice_id,
+      subtotal,
+      gst: { sgst: totalSGST, cgst: totalCGST, igst: totalIGST },
+      tcs:         totalTCS,
+      grand_total: grandTotal,
+    });
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    if (err.message?.includes("unbalanced")) {
       return res.status(422).json({ error: err.message });
     }
     next(err);
