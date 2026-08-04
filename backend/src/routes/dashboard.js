@@ -18,20 +18,24 @@ const ROUND = (n) => Math.round(n * 10000) / 10000;
 router.get("/stats", requireAuth(), async (req, res, next) => {
   try {
     const today = new Date().toISOString().slice(0, 10);
+    const companyId = req.companyId;
 
     // 1. Total Parties Count
     const partiesCountRes = await pool.query(
-      `SELECT COUNT(*)::int AS count FROM accounts WHERE is_party = TRUE AND is_active = TRUE`
+      `SELECT COUNT(*)::int AS count FROM accounts WHERE is_party = TRUE AND is_active = TRUE AND company_id = $1`,
+      [companyId]
     );
 
     // 2. Total Active Items Count
     const itemsCountRes = await pool.query(
-      `SELECT COUNT(*)::int AS count FROM items WHERE is_active = TRUE`
+      `SELECT COUNT(*)::int AS count FROM items WHERE is_active = TRUE AND company_id = $1`,
+      [companyId]
     );
 
     // 3. Total Vouchers Count
     const vouchersCountRes = await pool.query(
-      `SELECT COUNT(*)::int AS count FROM journal_entries`
+      `SELECT COUNT(*)::int AS count FROM journal_entries WHERE company_id = $1`,
+      [companyId]
     );
 
     // 4. Receivables & Payables from Party accounts
@@ -39,8 +43,9 @@ router.get("/stats", requireAuth(), async (req, res, next) => {
       `SELECT a.id, a.name, a.group_id, ag.name AS group_name
        FROM   accounts a
        JOIN   account_groups ag ON ag.id = a.group_id
-       WHERE  a.is_active = TRUE
-         AND  (a.is_party = TRUE OR ag.name IN ('Sundry Debtors', 'Sundry Creditors'))`
+       WHERE  a.is_active = TRUE AND a.company_id = $1
+         AND  (a.is_party = TRUE OR ag.name IN ('Sundry Debtors', 'Sundry Creditors'))`,
+      [companyId]
     );
 
     let totalReceivables = 0;
@@ -48,7 +53,7 @@ router.get("/stats", requireAuth(), async (req, res, next) => {
 
     await Promise.all(
       partyAccounts.map(async (acc) => {
-        const bal = await getAccountBalance(pool, acc.id, today);
+        const bal = await getAccountBalance(pool, acc.id, today, companyId);
         if (bal.side === "Dr") totalReceivables = ROUND(totalReceivables + bal.balance);
         else if (bal.side === "Cr") totalPayables = ROUND(totalPayables + bal.balance);
       })
@@ -61,9 +66,11 @@ router.get("/stats", requireAuth(), async (req, res, next) => {
               COALESCE(SUM(jl.debit_amount), 0)::float AS total_amount
        FROM   journal_entries je
        LEFT   JOIN journal_lines jl ON jl.journal_entry_id = je.id
+       WHERE  je.company_id = $1
        GROUP  BY je.id
        ORDER  BY je.entry_date DESC, je.id DESC
-       LIMIT  5`
+       LIMIT  5`,
+      [companyId]
     );
 
     res.json({

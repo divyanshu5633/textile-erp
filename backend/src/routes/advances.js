@@ -18,17 +18,14 @@ const { postJournal } = require("../ledger");
 const router = express.Router();
 
 // ── GET /api/advances/outstanding ─────────────────────────────────────────────
-/**
- * Returns advances for a party that still have unadjusted balance.
- * Used by the Sale Entry UI to display the available advance before finalising invoice.
- */
 router.get("/outstanding", requireAuth(), async (req, res, next) => {
   try {
     const { party_id, sale_order_id } = req.query;
+    const companyId = req.companyId;
     if (!party_id) return res.status(400).json({ error: "party_id is required." });
 
-    const conditions = ["adv.account_id = $1", "adv.adjusted_amount < adv.amount"];
-    const params     = [Number(party_id)];
+    const conditions = ["adv.account_id = $1", "adv.adjusted_amount < adv.amount", "adv.company_id = $2"];
+    const params     = [Number(party_id), companyId];
 
     if (sale_order_id) {
       params.push(Number(sale_order_id));
@@ -57,8 +54,9 @@ router.get("/outstanding", requireAuth(), async (req, res, next) => {
 router.get("/", requireAuth(), async (req, res, next) => {
   try {
     const { party_id, sale_order_id, limit = 50, offset = 0 } = req.query;
-    const conditions = ["1=1"];
-    const params     = [];
+    const companyId  = req.companyId;
+    const conditions = ["adv.company_id = $1"];
+    const params     = [companyId];
 
     if (party_id)      { params.push(Number(party_id));      conditions.push(`adv.account_id    = $${params.length}`); }
     if (sale_order_id) { params.push(Number(sale_order_id)); conditions.push(`adv.sale_order_id = $${params.length}`); }
@@ -86,20 +84,6 @@ router.get("/", requireAuth(), async (req, res, next) => {
 });
 
 // ── POST /api/advances ────────────────────────────────────────────────────────
-/**
- * Body:
- * {
- *   party_id:            <account_id of customer>,
- *   cash_bank_account_id:<account_id of Cash/Bank>,
- *   sale_order_id:       <optional sale order id>,
- *   amount:              <advance amount>,
- *   entry_date:          "YYYY-MM-DD",
- *   voucher_no:          "ADV-001",   (optional — auto-generated if omitted)
- *   remarks:             "Advance for SO-0001"
- * }
- *
- * Journal: Dr. Cash/Bank, Cr. Party (advance received = liability until delivery)
- */
 router.post("/", requireAuth("admin", "office", "billing"), async (req, res, next) => {
   const client = await pool.connect();
   try {
@@ -111,6 +95,7 @@ router.post("/", requireAuth("admin", "office", "billing"), async (req, res, nex
       entry_date,
       remarks,
     } = req.body;
+    const companyId = req.companyId;
 
     if (!party_id || !cash_bank_account_id || !amount || !entry_date) {
       return res.status(400).json({
@@ -127,7 +112,8 @@ router.post("/", requireAuth("admin", "office", "billing"), async (req, res, nex
 
     // Auto-generate voucher number
     const { rows: prev } = await client.query(
-      "SELECT voucher_no FROM journal_entries WHERE voucher_type = 'Advance' ORDER BY id DESC LIMIT 1"
+      "SELECT voucher_no FROM journal_entries WHERE voucher_type = 'Advance' AND company_id = $1 ORDER BY id DESC LIMIT 1",
+      [companyId]
     );
     let nextNo = 1;
     if (prev.length) {
@@ -147,6 +133,7 @@ router.post("/", requireAuth("admin", "office", "billing"), async (req, res, nex
         created_by:          req.user?.name || "system",
         created_by_user_id:  req.user?.sub  || null,
         sale_order_id:       sale_order_id || null,
+        company_id:          companyId,
       },
       [
         { account_id: cash_bank_account_id, debit_amount: advAmt,  credit_amount: 0 },
@@ -158,8 +145,8 @@ router.post("/", requireAuth("admin", "office", "billing"), async (req, res, nex
     const { rows: advRows } = await client.query(
       `INSERT INTO advances
          (account_id, sale_order_id, cash_bank_account_id, amount, adjusted_amount,
-          entry_date, journal_entry_id, remarks)
-       VALUES ($1, $2, $3, $4, 0, $5, $6, $7)
+          entry_date, journal_entry_id, remarks, company_id)
+       VALUES ($1, $2, $3, $4, 0, $5, $6, $7, $8)
        RETURNING *`,
       [
         party_id,
@@ -169,6 +156,7 @@ router.post("/", requireAuth("admin", "office", "billing"), async (req, res, nex
         entry_date,
         journalResult.journalEntryId,
         remarks || null,
+        companyId,
       ]
     );
 

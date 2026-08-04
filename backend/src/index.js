@@ -17,8 +17,11 @@ const express    = require("express");
 const cors       = require("cors");
 const pool       = require("./db");
 
+const { extractCompanyId } = require("./middleware/company");
+
 // Route modules
 const authRoutes         = require("./routes/auth");
+const companyRoutes      = require("./routes/companies");
 const accountRoutes      = require("./routes/accounts");
 const itemRoutes         = require("./routes/items");
 const transactionRoutes  = require("./routes/transactions");
@@ -46,9 +49,11 @@ app.use(cors({
   credentials: true,
 }));
 app.use(express.json());
+app.use(extractCompanyId);
 
 // ── Routes ────────────────────────────────────────────────────────────────────
 app.use("/api/auth",         authRoutes);
+app.use("/api/companies",    companyRoutes);
 app.use("/api/accounts",     accountRoutes);
 app.use("/api/items",        itemRoutes);
 app.use("/api/transactions", transactionRoutes);

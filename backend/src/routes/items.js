@@ -21,8 +21,10 @@ const router = express.Router();
 // ── GET /api/item-groups ──────────────────────────────────────────────────────
 router.get("/item-groups", requireAuth(), async (req, res, next) => {
   try {
+    const companyId = req.companyId;
     const { rows } = await pool.query(
-      "SELECT id, name FROM item_groups ORDER BY name"
+      "SELECT id, name FROM item_groups WHERE company_id = $1 ORDER BY name",
+      [companyId]
     );
     res.json(rows);
   } catch (err) { next(err); }
@@ -32,10 +34,11 @@ router.get("/item-groups", requireAuth(), async (req, res, next) => {
 router.post("/item-groups", requireAuth("admin", "office"), async (req, res, next) => {
   try {
     const { name } = req.body;
+    const companyId = req.companyId;
     if (!name) return res.status(400).json({ error: "name is required." });
     const { rows } = await pool.query(
-      "INSERT INTO item_groups (name) VALUES ($1) RETURNING *",
-      [name.trim()]
+      "INSERT INTO item_groups (name, company_id) VALUES ($1, $2) RETURNING *",
+      [name.trim(), companyId]
     );
     res.status(201).json(rows[0]);
   } catch (err) { next(err); }
@@ -45,9 +48,10 @@ router.post("/item-groups", requireAuth("admin", "office"), async (req, res, nex
 router.get("/", requireAuth(), async (req, res, next) => {
   try {
     const { search = "", group_id, limit = 50, offset = 0 } = req.query;
+    const companyId = req.companyId;
 
-    const conditions = ["1=1"];
-    const params     = [];
+    const conditions = ["i.company_id = $1"];
+    const params     = [companyId];
 
     if (search) {
       params.push(`%${search}%`);
@@ -89,8 +93,8 @@ router.get("/:id", requireAuth(), async (req, res, next) => {
               i.is_active
        FROM   items i
        JOIN   item_groups ig ON ig.id = i.group_id
-       WHERE  i.id = $1`,
-      [req.params.id]
+       WHERE  i.id = $1 AND i.company_id = $2`,
+      [req.params.id, req.companyId]
     );
     if (!rows.length) return res.status(404).json({ error: "Item not found." });
     res.json(rows[0]);
@@ -104,16 +108,17 @@ router.post("/", requireAuth("admin", "office"), async (req, res, next) => {
       name, group_id, unit = "Mtrs", hsn_code, gst_rate = 5.0,
       opening_stock = 0, opening_stock_value = 0,
     } = req.body;
+    const companyId = req.companyId;
 
     if (!name || !group_id) {
       return res.status(400).json({ error: "name and group_id are required." });
     }
 
     const { rows } = await pool.query(
-      `INSERT INTO items (name, group_id, unit, hsn_code, gst_rate, opening_stock, opening_stock_value)
-       VALUES ($1,$2,$3,$4,$5,$6,$7)
+      `INSERT INTO items (name, group_id, unit, hsn_code, gst_rate, opening_stock, opening_stock_value, company_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
        RETURNING *, gst_rate::float AS gst_rate`,
-      [name.trim(), group_id, unit, hsn_code || null, gst_rate, opening_stock, opening_stock_value]
+      [name.trim(), group_id, unit, hsn_code || null, gst_rate, opening_stock, opening_stock_value, companyId]
     );
 
     res.status(201).json(rows[0]);
@@ -129,6 +134,7 @@ router.post("/", requireAuth("admin", "office"), async (req, res, next) => {
 router.put("/:id", requireAuth("admin", "office"), async (req, res, next) => {
   try {
     const { name, group_id, unit, hsn_code, gst_rate, opening_stock, opening_stock_value, is_active } = req.body;
+    const companyId = req.companyId;
 
     const { rows } = await pool.query(
       `UPDATE items SET
@@ -140,9 +146,9 @@ router.put("/:id", requireAuth("admin", "office"), async (req, res, next) => {
          opening_stock       = COALESCE($6, opening_stock),
          opening_stock_value = COALESCE($7, opening_stock_value),
          is_active           = COALESCE($8, is_active)
-       WHERE id = $9
+       WHERE id = $9 AND company_id = $10
        RETURNING *, gst_rate::float AS gst_rate`,
-      [name?.trim(), group_id, unit, hsn_code, gst_rate, opening_stock, opening_stock_value, is_active, req.params.id]
+      [name?.trim(), group_id, unit, hsn_code, gst_rate, opening_stock, opening_stock_value, is_active, req.params.id, companyId]
     );
 
     if (!rows.length) return res.status(404).json({ error: "Item not found." });

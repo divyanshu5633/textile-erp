@@ -19,11 +19,11 @@ const { requireAuth } = require("../auth");
 const router = express.Router();
 
 // ── GET /api/accounts/cash-bank ──────────────────────────────────────────────
-// Must be registered BEFORE /:id to avoid route conflict
 router.get("/cash-bank", requireAuth(), async (req, res, next) => {
   try {
     const { search = "", type } = req.query;
-    const params = [];
+    const companyId = req.companyId;
+    const params = [companyId];
     let searchClause = "";
     if (search) {
       params.push(`%${search}%`);
@@ -42,7 +42,8 @@ router.get("/cash-bank", requireAuth(), async (req, res, next) => {
               a.opening_balance::float, a.opening_balance_type, a.is_active
        FROM   accounts a
        JOIN   account_groups ag ON ag.id = a.group_id
-       WHERE  ${groupCondition}
+       WHERE  a.company_id = $1
+         AND  ${groupCondition}
          AND  a.is_active = TRUE
          ${searchClause}
        ORDER  BY ag.name, a.name`,
@@ -55,10 +56,13 @@ router.get("/cash-bank", requireAuth(), async (req, res, next) => {
 // ── GET /api/account-groups ───────────────────────────────────────────────────
 router.get("/account-groups", requireAuth(), async (req, res, next) => {
   try {
+    const companyId = req.companyId;
     const { rows } = await pool.query(
       `SELECT id, name, main_group, parent_group_id
        FROM   account_groups
-       ORDER  BY main_group, name`
+       WHERE  company_id = $1
+       ORDER  BY main_group, name`,
+      [companyId]
     );
     res.json(rows);
   } catch (err) { next(err); }
@@ -68,9 +72,10 @@ router.get("/account-groups", requireAuth(), async (req, res, next) => {
 router.get("/", requireAuth(), async (req, res, next) => {
   try {
     const { search = "", is_party, group_id, limit = 50, offset = 0 } = req.query;
+    const companyId = req.companyId;
 
-    const conditions = ["1=1"];
-    const params     = [];
+    const conditions = ["a.company_id = $1"];
+    const params     = [companyId];
 
     if (search) {
       params.push(`%${search}%`);
@@ -105,40 +110,37 @@ router.get("/", requireAuth(), async (req, res, next) => {
 });
 
 // ── GET /api/accounts/:id/credit-status ──────────────────────────────────────
-// Returns: { credit_limit, outstanding_balance, available_credit }
-// Outstanding = opening_balance + Σ Dr journal lines - Σ Cr journal lines
-// (positive = party owes us money, i.e. Sundry Debtor side)
 router.get("/:id/credit-status", requireAuth(), async (req, res, next) => {
   try {
     const partyId = req.params.id;
+    const companyId = req.companyId;
 
     const accRes = await pool.query(
       `SELECT a.id, a.name,
               a.credit_limit::float,
               a.opening_balance::float,
               a.opening_balance_type
-       FROM   accounts a WHERE a.id = $1`,
-      [partyId]
+       FROM   accounts a WHERE a.id = $1 AND a.company_id = $2`,
+      [partyId, companyId]
     );
     if (!accRes.rows.length) return res.status(404).json({ error: "Account not found." });
 
     const acc = accRes.rows[0];
 
-    // Compute current outstanding (debit balance = amount party owes us)
     const sumRes = await pool.query(
       `SELECT COALESCE(SUM(jl.debit_amount),  0)::float AS total_dr,
               COALESCE(SUM(jl.credit_amount), 0)::float AS total_cr
        FROM   journal_lines  jl
        JOIN   journal_entries je ON je.id = jl.journal_entry_id
-       WHERE  jl.account_id = $1`,
-      [partyId]
+       WHERE  jl.account_id = $1 AND jl.company_id = $2`,
+      [partyId, companyId]
     );
 
     const openingSigned = acc.opening_balance_type === "Dr"
       ? acc.opening_balance : -acc.opening_balance;
     const outstanding = Math.round(
       (openingSigned + sumRes.rows[0].total_dr - sumRes.rows[0].total_cr) * 100
-    ) / 100;   // positive = Dr (debtor owes us)
+    ) / 100;
 
     const creditLimit = acc.credit_limit || 0;
 
@@ -147,7 +149,7 @@ router.get("/:id/credit-status", requireAuth(), async (req, res, next) => {
       party_name:          acc.name,
       credit_limit:        creditLimit,
       has_limit:           creditLimit > 0,
-      outstanding_balance: outstanding,   // positive = customer owes us
+      outstanding_balance: outstanding,
       available_credit:    creditLimit > 0 ? Math.max(0, creditLimit - outstanding) : null,
     });
   } catch (err) { next(err); }
@@ -158,23 +160,24 @@ router.get("/:id/ledger", requireAuth(), async (req, res, next) => {
   try {
     const { getAccountBalance } = require("../ledger");
     const accountId = req.params.id;
+    const companyId = req.companyId;
     const { as_of_date } = req.query;
 
-    const summary = await getAccountBalance(pool, accountId, as_of_date);
+    const summary = await getAccountBalance(pool, accountId, as_of_date, companyId);
 
     const { rows: lines } = await pool.query(
       `SELECT jl.id, jl.debit_amount::float, jl.credit_amount::float,
               je.id AS journal_entry_id, je.entry_date, je.voucher_type, je.voucher_no, je.narration
        FROM   journal_lines jl
        JOIN   journal_entries je ON je.id = jl.journal_entry_id
-       WHERE  jl.account_id = $1
+       WHERE  jl.account_id = $1 AND jl.company_id = $2
        ORDER  BY je.entry_date ASC, je.id ASC, jl.id ASC`,
-      [accountId]
+      [accountId, companyId]
     );
 
     const accRes = await pool.query(
-      "SELECT opening_balance::float, opening_balance_type FROM accounts WHERE id = $1",
-      [accountId]
+      "SELECT opening_balance::float, opening_balance_type FROM accounts WHERE id = $1 AND company_id = $2",
+      [accountId, companyId]
     );
 
     const openingBalance = accRes.rows[0]?.opening_balance || 0;
@@ -209,8 +212,8 @@ router.get("/:id", requireAuth(), async (req, res, next) => {
       `SELECT a.*, ag.name AS group_name, ag.main_group
        FROM   accounts a
        JOIN   account_groups ag ON ag.id = a.group_id
-       WHERE  a.id = $1`,
-      [req.params.id]
+       WHERE  a.id = $1 AND a.company_id = $2`,
+      [req.params.id, req.companyId]
     );
     if (!rows.length) return res.status(404).json({ error: "Account not found." });
     res.json(rows[0]);
@@ -224,6 +227,7 @@ router.post("/", requireAuth("admin", "office", "billing"), async (req, res, nex
       name, group_id, opening_balance = 0, opening_balance_type = "Dr",
       is_party = false, gst_number, credit_limit, address, phone,
     } = req.body;
+    const companyId = req.companyId;
 
     if (!name || !group_id) {
       return res.status(400).json({ error: "name and group_id are required." });
@@ -232,13 +236,13 @@ router.post("/", requireAuth("admin", "office", "billing"), async (req, res, nex
     const { rows } = await pool.query(
       `INSERT INTO accounts
          (name, group_id, opening_balance, opening_balance_type,
-          is_party, gst_number, credit_limit, address, phone)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+          is_party, gst_number, credit_limit, address, phone, company_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
        RETURNING *`,
       [
         name.trim(), group_id, opening_balance, opening_balance_type,
         Boolean(is_party), gst_number || null, credit_limit || null,
-        address || null, phone || null,
+        address || null, phone || null, companyId,
       ]
     );
 
@@ -258,6 +262,7 @@ router.put("/:id", requireAuth("admin", "office", "billing"), async (req, res, n
       name, group_id, opening_balance, opening_balance_type,
       is_party, gst_number, credit_limit, address, phone, is_active,
     } = req.body;
+    const companyId = req.companyId;
 
     const { rows } = await pool.query(
       `UPDATE accounts SET
@@ -271,13 +276,13 @@ router.put("/:id", requireAuth("admin", "office", "billing"), async (req, res, n
          address              = COALESCE($8, address),
          phone                = COALESCE($9, phone),
          is_active            = COALESCE($10, is_active)
-       WHERE id = $11
+       WHERE id = $11 AND company_id = $12
        RETURNING *`,
       [
         name?.trim(), group_id, opening_balance, opening_balance_type,
         is_party !== undefined ? Boolean(is_party) : undefined,
         gst_number, credit_limit, address, phone, is_active,
-        req.params.id,
+        req.params.id, companyId,
       ]
     );
 

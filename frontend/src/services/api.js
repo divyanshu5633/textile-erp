@@ -15,6 +15,8 @@ api.interceptors.request.use((config) => {
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
+  const companyId = localStorage.getItem('activeCompanyId') || '1';
+  config.headers['X-Company-Id'] = companyId;
   return config;
 }, (error) => Promise.reject(error));
 

@@ -80,6 +80,7 @@ async function postJournal(client, entry, lines) {
     throw new Error("A journal entry requires at least two lines.");
   }
 
+  const companyId = entry.company_id || 1;
   let totalDebits  = 0;
   let totalCredits = 0;
 
@@ -119,8 +120,8 @@ async function postJournal(client, entry, lines) {
        (entry_date, voucher_type, voucher_no, narration, created_by, created_by_user_id,
         agent_id, sale_order_id, purchase_order_id,
         transporter_id, vehicle_number, lr_number, bill_type,
-        payment_mode, ref_no, bank_name, cheque_date, cheque_status, card_last4, card_approval_code)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+        payment_mode, ref_no, bank_name, cheque_date, cheque_status, card_last4, card_approval_code, company_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
      RETURNING id`,
     [
       entry.entry_date,
@@ -143,6 +144,7 @@ async function postJournal(client, entry, lines) {
       entry.cheque_status ?? null,
       entry.card_last4 ?? null,
       entry.card_approval_code ?? null,
+      companyId,
     ]
   );
 
@@ -157,10 +159,10 @@ async function postJournal(client, entry, lines) {
 
     const lineRes = await client.query(
       `INSERT INTO journal_lines
-         (journal_entry_id, account_id, debit_amount, credit_amount)
-       VALUES ($1, $2, $3, $4)
+         (journal_entry_id, account_id, debit_amount, credit_amount, company_id)
+       VALUES ($1, $2, $3, $4, $5)
        RETURNING id`,
-      [journalEntryId, line.account_id, dr, cr]
+      [journalEntryId, line.account_id, dr, cr, companyId]
     );
 
     insertedLines.push({
@@ -169,6 +171,7 @@ async function postJournal(client, entry, lines) {
       account_id:     line.account_id,
       debit_amount:   dr,
       credit_amount:  cr,
+      company_id:     companyId,
     });
   }
 
@@ -180,43 +183,24 @@ async function postJournal(client, entry, lines) {
 /**
  * Compute an account's balance as of a given date.
  *
- * The balance is computed as:
- *   (opening_balance adjusted to Dr/Cr sign)
- *   + Σ debit_amount  from journal_lines where entry_date ≤ asOfDate
- *   − Σ credit_amount from journal_lines where entry_date ≤ asOfDate
- *
- * The result is normalised to the account's normal balance side, so a
- * positive `balance` means the account is on its normal side.
- *
  * @param {import('pg').PoolClient|import('pg').Pool} client
  * @param {number} accountId
  * @param {string} [asOfDate]  ISO date string; defaults to today
- *
- * @returns {Promise<{
- *   accountId:    number,
- *   accountName:  string,
- *   mainGroup:    string,
- *   normalSide:   'Dr'|'Cr',
- *   drBalance:    number,   // raw Dr - Cr (positive = Dr-heavy)
- *   balance:      number,   // absolute amount
- *   side:         'Dr'|'Cr' // which side the balance falls on
- * }>}
+ * @param {number} [companyId] Company ID filter
  */
-async function getAccountBalance(client, accountId, asOfDate) {
+async function getAccountBalance(client, accountId, asOfDate, companyId) {
   const asOf = asOfDate ?? new Date().toISOString().slice(0, 10);
 
   // Fetch account + its main_group in one join
-  const accRes = await client.query(
-    `SELECT a.id,
-            a.name,
-            a.opening_balance::float        AS opening_balance,
-            a.opening_balance_type,
-            ag.main_group
-     FROM   accounts       a
-     JOIN   account_groups ag ON ag.id = a.group_id
-     WHERE  a.id = $1`,
-    [accountId]
-  );
+  const accQuery = companyId
+    ? `SELECT a.id, a.name, a.opening_balance::float AS opening_balance, a.opening_balance_type, ag.main_group
+       FROM accounts a JOIN account_groups ag ON ag.id = a.group_id
+       WHERE a.id = $1 AND a.company_id = $2`
+    : `SELECT a.id, a.name, a.opening_balance::float AS opening_balance, a.opening_balance_type, ag.main_group
+       FROM accounts a JOIN account_groups ag ON ag.id = a.group_id
+       WHERE a.id = $1`;
+  const accParams = companyId ? [accountId, companyId] : [accountId];
+  const accRes = await client.query(accQuery, accParams);
 
   if (accRes.rows.length === 0) {
     throw new Error(`Account with id=${accountId} not found.`);
@@ -231,15 +215,19 @@ async function getAccountBalance(client, accountId, asOfDate) {
       : -acc.opening_balance;
 
   // Sum all journal lines up to asOfDate
-  const sumRes = await client.query(
-    `SELECT COALESCE(SUM(jl.debit_amount),  0)::float AS total_dr,
-            COALESCE(SUM(jl.credit_amount), 0)::float AS total_cr
-     FROM   journal_lines  jl
-     JOIN   journal_entries je ON je.id = jl.journal_entry_id
-     WHERE  jl.account_id = $1
-       AND  je.entry_date <= $2`,
-    [accountId, asOf]
-  );
+  const sumQuery = companyId
+    ? `SELECT COALESCE(SUM(jl.debit_amount),  0)::float AS total_dr,
+              COALESCE(SUM(jl.credit_amount), 0)::float AS total_cr
+       FROM journal_lines jl
+       JOIN journal_entries je ON je.id = jl.journal_entry_id
+       WHERE jl.account_id = $1 AND je.entry_date <= $2 AND jl.company_id = $3`
+    : `SELECT COALESCE(SUM(jl.debit_amount),  0)::float AS total_dr,
+              COALESCE(SUM(jl.credit_amount), 0)::float AS total_cr
+       FROM journal_lines jl
+       JOIN journal_entries je ON je.id = jl.journal_entry_id
+       WHERE jl.account_id = $1 AND je.entry_date <= $2`;
+  const sumParams = companyId ? [accountId, asOf, companyId] : [accountId, asOf];
+  const sumRes = await client.query(sumQuery, sumParams);
 
   const totalDr = parseFloat(sumRes.rows[0].total_dr);
   const totalCr = parseFloat(sumRes.rows[0].total_cr);

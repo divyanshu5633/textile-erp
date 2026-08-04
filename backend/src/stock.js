@@ -18,16 +18,19 @@ const ROUND = (n) => Math.round(n * 10000) / 10000;
  * @param {number|null} [departmentId]
  * @param {string|null} [asOfDate]  ISO date string
  */
-async function getItemStock(client, itemId, departmentId = null, asOfDate = null) {
+async function getItemStock(client, itemId, departmentId = null, asOfDate = null, companyId = null) {
   const asOf = asOfDate || new Date().toISOString().slice(0, 10);
 
-  const itemRes = await client.query(
-    `SELECT i.id, i.name, i.unit, i.opening_stock::float AS opening_stock, ig.name AS group_name
-     FROM   items i
-     JOIN   item_groups ig ON ig.id = i.group_id
-     WHERE  i.id = $1`,
-    [itemId]
-  );
+  const itemQuery = companyId
+    ? `SELECT i.id, i.name, i.unit, i.opening_stock::float AS opening_stock, ig.name AS group_name
+       FROM items i JOIN item_groups ig ON ig.id = i.group_id
+       WHERE i.id = $1 AND i.company_id = $2`
+    : `SELECT i.id, i.name, i.unit, i.opening_stock::float AS opening_stock, ig.name AS group_name
+       FROM items i JOIN item_groups ig ON ig.id = i.group_id
+       WHERE i.id = $1`;
+  const itemParams = companyId ? [itemId, companyId] : [itemId];
+
+  const itemRes = await client.query(itemQuery, itemParams);
 
   if (itemRes.rows.length === 0) {
     throw new Error(`Item with id=${itemId} not found.`);
@@ -41,6 +44,11 @@ async function getItemStock(client, itemId, departmentId = null, asOfDate = null
   if (departmentId) {
     params.push(Number(departmentId));
     conditions.push(`department_id = $${params.length}`);
+  }
+
+  if (companyId) {
+    params.push(Number(companyId));
+    conditions.push(`company_id = $${params.length}`);
   }
 
   const { rows } = await client.query(

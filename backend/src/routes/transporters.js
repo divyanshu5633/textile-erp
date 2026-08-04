@@ -21,8 +21,9 @@ const router = express.Router();
 router.get("/", requireAuth(), async (req, res, next) => {
   try {
     const { search = "", limit = 50, offset = 0 } = req.query;
-    const conditions = ["is_active = TRUE"];
-    const params     = [];
+    const companyId = req.companyId;
+    const conditions = ["is_active = TRUE", "company_id = $1"];
+    const params     = [companyId];
 
     if (search) {
       params.push(`%${search}%`);
@@ -47,15 +48,16 @@ router.get("/", requireAuth(), async (req, res, next) => {
 router.post("/", requireAuth("admin", "office", "billing"), async (req, res, next) => {
   try {
     const { name, vehicle_number, phone, gstin } = req.body;
+    const companyId = req.companyId;
     if (!name?.trim()) {
       return res.status(400).json({ error: "Transporter name is required." });
     }
 
     const { rows } = await pool.query(
-      `INSERT INTO transporters (name, vehicle_number, phone, gstin)
-       VALUES ($1, $2, $3, $4)
+      `INSERT INTO transporters (name, vehicle_number, phone, gstin, company_id)
+       VALUES ($1, $2, $3, $4, $5)
        RETURNING *`,
-      [name.trim(), vehicle_number || null, phone || null, gstin || null]
+      [name.trim(), vehicle_number || null, phone || null, gstin || null, companyId]
     );
     res.status(201).json(rows[0]);
   } catch (err) {
@@ -70,6 +72,7 @@ router.post("/", requireAuth("admin", "office", "billing"), async (req, res, nex
 router.put("/:id", requireAuth("admin", "office", "billing"), async (req, res, next) => {
   try {
     const { name, vehicle_number, phone, gstin, is_active } = req.body;
+    const companyId = req.companyId;
     const { rows } = await pool.query(
       `UPDATE transporters SET
          name           = COALESCE($1, name),
@@ -77,11 +80,11 @@ router.put("/:id", requireAuth("admin", "office", "billing"), async (req, res, n
          phone          = COALESCE($3, phone),
          gstin          = COALESCE($4, gstin),
          is_active      = COALESCE($5, is_active)
-       WHERE id = $6
+       WHERE id = $6 AND company_id = $7
        RETURNING *`,
       [name?.trim() || null, vehicle_number || null, phone || null, gstin || null,
        is_active !== undefined ? Boolean(is_active) : null,
-       req.params.id]
+       req.params.id, companyId]
     );
     if (!rows.length) return res.status(404).json({ error: "Transporter not found." });
     res.json(rows[0]);
@@ -94,12 +97,12 @@ router.put("/:id", requireAuth("admin", "office", "billing"), async (req, res, n
 });
 
 // ── DELETE /api/transporters/:id ─────────────────────────────────────────────
-// Soft delete (deactivate) to preserve references in existing invoices
 router.delete("/:id", requireAuth("admin", "office"), async (req, res, next) => {
   try {
+    const companyId = req.companyId;
     const { rows } = await pool.query(
-      "UPDATE transporters SET is_active = FALSE WHERE id = $1 RETURNING id",
-      [req.params.id]
+      "UPDATE transporters SET is_active = FALSE WHERE id = $1 AND company_id = $2 RETURNING id",
+      [req.params.id, companyId]
     );
     if (!rows.length) return res.status(404).json({ error: "Transporter not found." });
     res.json({ success: true, deactivated_id: rows[0].id });

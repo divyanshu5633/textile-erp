@@ -24,12 +24,13 @@ const ROUND = (n) => Math.round(n * 10000) / 10000;
 router.get("/", requireAuth(), async (req, res, next) => {
   try {
     const { search, limit = 100, offset = 0 } = req.query;
-    const conditions = ["1=1"];
-    const params     = [];
+    const companyId = req.companyId;
+    const conditions = ["company_id = $1"];
+    const params     = [companyId];
 
     if (search) {
       params.push(`%${search}%`);
-      conditions.push(`a.name ILIKE $${params.length}`);
+      conditions.push(`name ILIKE $${params.length}`);
     }
 
     params.push(Number(limit), Number(offset));
@@ -50,12 +51,13 @@ router.get("/", requireAuth(), async (req, res, next) => {
 router.post("/", requireAuth("admin", "office", "billing"), async (req, res, next) => {
   try {
     const { name, commission_pct = 0, phone } = req.body;
+    const companyId = req.companyId;
     if (!name) return res.status(400).json({ error: "name is required." });
 
     const { rows } = await pool.query(
-      `INSERT INTO agents (name, commission_pct, phone)
-       VALUES ($1, $2, $3) RETURNING *, commission_pct::float`,
-      [name.trim(), parseFloat(commission_pct), phone || null]
+      `INSERT INTO agents (name, commission_pct, phone, company_id)
+       VALUES ($1, $2, $3, $4) RETURNING *, commission_pct::float`,
+      [name.trim(), parseFloat(commission_pct), phone || null, companyId]
     );
     res.status(201).json(rows[0]);
   } catch (err) {
@@ -68,15 +70,16 @@ router.post("/", requireAuth("admin", "office", "billing"), async (req, res, nex
 router.put("/:id", requireAuth("admin", "office"), async (req, res, next) => {
   try {
     const { name, commission_pct, phone, is_active } = req.body;
+    const companyId = req.companyId;
     const { rows } = await pool.query(
       `UPDATE agents SET
          name           = COALESCE($1, name),
          commission_pct = COALESCE($2, commission_pct),
          phone          = COALESCE($3, phone),
          is_active      = COALESCE($4, is_active)
-       WHERE id = $5
+       WHERE id = $5 AND company_id = $6
        RETURNING *, commission_pct::float`,
-      [name?.trim(), commission_pct != null ? parseFloat(commission_pct) : null, phone, is_active, req.params.id]
+      [name?.trim(), commission_pct != null ? parseFloat(commission_pct) : null, phone, is_active, req.params.id, companyId]
     );
     if (!rows.length) return res.status(404).json({ error: "Agent not found." });
     res.json(rows[0]);
@@ -84,23 +87,13 @@ router.put("/:id", requireAuth("admin", "office"), async (req, res, next) => {
 });
 
 // ── GET /api/agents/commission-report ────────────────────────────────────────
-/**
- * Agent Commission Report
- * Returns total taxable sales value and commission earned per agent for a date range.
- *
- * Commission = SUM(taxable_value) × agent.commission_pct / 100
- * Taxable value = SUM of credit lines on "Sales Account" for that agent (excluding GST)
- *
- * Query params: from_date, to_date
- */
 router.get("/commission-report", requireAuth(), async (req, res, next) => {
   try {
     const { from_date, to_date } = req.query;
+    const companyId = req.companyId;
     const toDate   = to_date   || new Date().toISOString().slice(0, 10);
     const fromDate = from_date || "2000-01-01";
 
-    // Sum the Sales Account credit lines (taxable_value before GST)
-    // then multiply by the agent's commission_pct
     const { rows } = await pool.query(
       `SELECT
          ag.id                             AS agent_id,
@@ -114,14 +107,16 @@ router.get("/commission-report", requireAuth(), async (req, res, next) => {
        JOIN   journal_lines   jl ON jl.journal_entry_id = je.id
        JOIN   accounts        acc ON acc.id = jl.account_id
        JOIN   account_groups  acg ON acg.id = acc.group_id
-       WHERE  je.voucher_type = 'Sale'
+       WHERE  ag.company_id = $3
+         AND  je.company_id = $3
+         AND  je.voucher_type = 'Sale'
          AND  je.entry_date  >= $1
          AND  je.entry_date  <= $2
          AND  jl.credit_amount > 0
          AND  (acc.name = 'Sales Account' OR acg.name = 'Sales Accounts')
        GROUP  BY ag.id, ag.name, ag.commission_pct
        ORDER  BY commission_amount DESC`,
-      [fromDate, toDate]
+      [fromDate, toDate, companyId]
     );
 
     const report = rows.map((r) => ({

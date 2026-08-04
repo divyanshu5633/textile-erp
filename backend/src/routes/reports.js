@@ -1,13 +1,16 @@
 /**
  * routes/reports.js
  *
- * Phase 3 — Financial Reports API
+ * Phase 3 — Financial Reports API (Multi-Company Scoped)
  *
  * GET /api/reports/trial-balance       — Every account with live balance, Dr & Cr totals
  * GET /api/reports/profit-loss          — Income & Expense accounts, Net Profit calculation
  * GET /api/reports/balance-sheet        — Assets, Liabilities & Capital (incl Net Profit)
  * GET /api/reports/outstanding           — Sundry Debtors & Creditors balances
  * GET /api/reports/outstanding-bills     — Bill-wise outstanding for a specific party
+ * GET /api/reports/gstr1-summary         — GSTR-1 Tax summary
+ * GET /api/reports/bank-book            — Bank book report
+ * GET /api/reports/cash-book            — Cash book report
  */
 
 "use strict";
@@ -25,15 +28,16 @@ const ROUND = (n) => Math.round(n * 10000) / 10000;
 router.get("/trial-balance", requireAuth(), async (req, res, next) => {
   try {
     const { from_date, to_date, as_of_date } = req.query;
+    const companyId = req.companyId;
     const effectiveToDate = to_date || as_of_date || new Date().toISOString().slice(0, 10);
 
-    // Fetch all active accounts with group info
     const { rows: accounts } = await pool.query(
       `SELECT a.id, a.name, a.group_id, ag.name AS group_name, ag.main_group
        FROM   accounts a
        JOIN   account_groups ag ON ag.id = a.group_id
-       WHERE  a.is_active = TRUE
-       ORDER  BY ag.main_group, ag.name, a.name`
+       WHERE  a.is_active = TRUE AND a.company_id = $1
+       ORDER  BY ag.main_group, ag.name, a.name`,
+      [companyId]
     );
 
     let totalDebit  = 0;
@@ -41,15 +45,7 @@ router.get("/trial-balance", requireAuth(), async (req, res, next) => {
 
     const accountRows = await Promise.all(
       accounts.map(async (acc) => {
-        let bal;
-        if (from_date) {
-          // Calculate movement between from_date and effectiveToDate + opening
-          // But getAccountBalance calculates net up to effectiveToDate.
-          // For period filtering: get balance as of effectiveToDate
-          bal = await getAccountBalance(pool, acc.id, effectiveToDate);
-        } else {
-          bal = await getAccountBalance(pool, acc.id, effectiveToDate);
-        }
+        const bal = await getAccountBalance(pool, acc.id, effectiveToDate, companyId);
 
         let debit_amount = 0;
         let credit_amount = 0;
@@ -97,16 +93,17 @@ router.get("/trial-balance", requireAuth(), async (req, res, next) => {
 router.get("/profit-loss", requireAuth(), async (req, res, next) => {
   try {
     const { from_date, to_date, as_of_date } = req.query;
-    const effectiveToDate   = to_date || as_of_date || new Date().toISOString().slice(0, 10);
+    const companyId = req.companyId;
+    const effectiveToDate = to_date || as_of_date || new Date().toISOString().slice(0, 10);
 
-    // Fetch all accounts in Income or Expense main groups
     const { rows: accounts } = await pool.query(
       `SELECT a.id, a.name, a.group_id, ag.name AS group_name, ag.main_group
        FROM   accounts a
        JOIN   account_groups ag ON ag.id = a.group_id
-       WHERE  a.is_active = TRUE
+       WHERE  a.is_active = TRUE AND a.company_id = $1
          AND  ag.main_group IN ('Income', 'Expense')
-       ORDER  BY ag.main_group DESC, ag.name, a.name`
+       ORDER  BY ag.main_group DESC, ag.name, a.name`,
+      [companyId]
     );
 
     const incomeAccounts  = [];
@@ -120,16 +117,15 @@ router.get("/profit-loss", requireAuth(), async (req, res, next) => {
         let balAmount = 0;
 
         if (from_date) {
-          // Calculate movement specifically within date range for P&L
           const sumRes = await pool.query(
             `SELECT COALESCE(SUM(jl.debit_amount), 0)::float AS dr,
                     COALESCE(SUM(jl.credit_amount), 0)::float AS cr
              FROM   journal_lines jl
              JOIN   journal_entries je ON je.id = jl.journal_entry_id
-             WHERE  jl.account_id = $1
+             WHERE  jl.account_id = $1 AND jl.company_id = $4
                AND  je.entry_date >= $2
                AND  je.entry_date <= $3`,
-            [acc.id, from_date, effectiveToDate]
+            [acc.id, from_date, effectiveToDate, companyId]
           );
           const dr = parseFloat(sumRes.rows[0].dr);
           const cr = parseFloat(sumRes.rows[0].cr);
@@ -140,9 +136,8 @@ router.get("/profit-loss", requireAuth(), async (req, res, next) => {
             balAmount = ROUND(dr - cr);
           }
         } else {
-          const bal = await getAccountBalance(pool, acc.id, effectiveToDate);
+          const bal = await getAccountBalance(pool, acc.id, effectiveToDate, companyId);
           balAmount = bal.balance;
-          // If side is opposite of normal side, represent as negative
           if (bal.side !== bal.normalSide) {
             balAmount = -balAmount;
           }
@@ -187,16 +182,17 @@ router.get("/profit-loss", requireAuth(), async (req, res, next) => {
 router.get("/balance-sheet", requireAuth(), async (req, res, next) => {
   try {
     const { from_date, to_date, as_of_date } = req.query;
+    const companyId = req.companyId;
     const effectiveToDate = to_date || as_of_date || new Date().toISOString().slice(0, 10);
 
-    // 1. Fetch Assets and Liabilities accounts
     const { rows: accounts } = await pool.query(
       `SELECT a.id, a.name, a.group_id, ag.name AS group_name, ag.main_group
        FROM   accounts a
        JOIN   account_groups ag ON ag.id = a.group_id
-       WHERE  a.is_active = TRUE
+       WHERE  a.is_active = TRUE AND a.company_id = $1
          AND  ag.main_group IN ('Assets', 'Liabilities')
-       ORDER  BY ag.main_group, ag.name, a.name`
+       ORDER  BY ag.main_group, ag.name, a.name`,
+      [companyId]
     );
 
     const assetAccounts     = [];
@@ -207,7 +203,7 @@ router.get("/balance-sheet", requireAuth(), async (req, res, next) => {
 
     await Promise.all(
       accounts.map(async (acc) => {
-        const bal = await getAccountBalance(pool, acc.id, effectiveToDate);
+        const bal = await getAccountBalance(pool, acc.id, effectiveToDate, companyId);
         if (bal.balance === 0) return;
 
         const item = {
@@ -219,25 +215,23 @@ router.get("/balance-sheet", requireAuth(), async (req, res, next) => {
           side:       bal.side,
         };
 
-        // If an account has Dr balance (whether Asset or Liability group), it is a net Asset/Receivable
         if (bal.side === "Dr") {
           assetAccounts.push(item);
           totalAssets = ROUND(totalAssets + bal.balance);
         } else {
-          // Cr balance (whether Liability or Asset group) is a net Liability/Payable
           liabilityAccounts.push(item);
           totalLiabilities = ROUND(totalLiabilities + bal.balance);
         }
       })
     );
 
-    // 2. Compute Net Profit from P&L up to effectiveToDate
     const { rows: plAccounts } = await pool.query(
       `SELECT a.id, ag.main_group
        FROM   accounts a
        JOIN   account_groups ag ON ag.id = a.group_id
-       WHERE  a.is_active = TRUE
-         AND  ag.main_group IN ('Income', 'Expense')`
+       WHERE  a.is_active = TRUE AND a.company_id = $1
+         AND  ag.main_group IN ('Income', 'Expense')`,
+      [companyId]
     );
 
     let plIncome  = 0;
@@ -252,10 +246,10 @@ router.get("/balance-sheet", requireAuth(), async (req, res, next) => {
                     COALESCE(SUM(jl.credit_amount), 0)::float AS cr
              FROM   journal_lines jl
              JOIN   journal_entries je ON je.id = jl.journal_entry_id
-             WHERE  jl.account_id = $1
+             WHERE  jl.account_id = $1 AND jl.company_id = $4
                AND  je.entry_date >= $2
                AND  je.entry_date <= $3`,
-            [acc.id, from_date, effectiveToDate]
+            [acc.id, from_date, effectiveToDate, companyId]
           );
           const dr = parseFloat(sumRes.rows[0].dr);
           const cr = parseFloat(sumRes.rows[0].cr);
@@ -263,7 +257,7 @@ router.get("/balance-sheet", requireAuth(), async (req, res, next) => {
           if (acc.main_group === "Income") balAmount = cr - dr;
           else balAmount = dr - cr;
         } else {
-          const bal = await getAccountBalance(pool, acc.id, effectiveToDate);
+          const bal = await getAccountBalance(pool, acc.id, effectiveToDate, companyId);
           balAmount = bal.side === bal.normalSide ? bal.balance : -bal.balance;
         }
 
@@ -297,29 +291,30 @@ router.get("/balance-sheet", requireAuth(), async (req, res, next) => {
 // ── GET /api/reports/outstanding ─────────────────────────────────────────────
 router.get("/outstanding", requireAuth(), async (req, res, next) => {
   try {
-    const { from_date, to_date, as_of_date, type } = req.query; // type: 'all' | 'debtors' | 'creditors'
+    const { from_date, to_date, as_of_date, type } = req.query;
+    const companyId = req.companyId;
     const effectiveToDate = to_date || as_of_date || new Date().toISOString().slice(0, 10);
 
-    // Query party accounts or accounts under Sundry Debtors / Creditors
     const { rows: accounts } = await pool.query(
       `SELECT a.id, a.name, a.group_id, ag.name AS group_name, ag.main_group,
               a.phone, a.address, a.credit_limit, a.gst_number
        FROM   accounts a
        JOIN   account_groups ag ON ag.id = a.group_id
-       WHERE  a.is_active = TRUE
+       WHERE  a.is_active = TRUE AND a.company_id = $1
          AND  (a.is_party = TRUE OR ag.name IN ('Sundry Debtors', 'Sundry Creditors'))
-       ORDER  BY a.name`
+       ORDER  BY a.name`,
+      [companyId]
     );
 
-    const debtors   = []; // Receivables (Dr balance)
-    const creditors = []; // Payables (Cr balance)
+    const debtors   = [];
+    const creditors = [];
 
     let totalReceivable = 0;
     let totalPayable    = 0;
 
     await Promise.all(
       accounts.map(async (acc) => {
-        const bal = await getAccountBalance(pool, acc.id, effectiveToDate);
+        const bal = await getAccountBalance(pool, acc.id, effectiveToDate, companyId);
         if (bal.balance === 0) return;
 
         const partyObj = {
@@ -335,11 +330,9 @@ router.get("/outstanding", requireAuth(), async (req, res, next) => {
         };
 
         if (bal.side === "Dr") {
-          // Owes us money (Receivable)
           debtors.push(partyObj);
           totalReceivable = ROUND(totalReceivable + bal.balance);
         } else if (bal.side === "Cr") {
-          // We owe money (Payable)
           creditors.push(partyObj);
           totalPayable = ROUND(totalPayable + bal.balance);
         }
@@ -366,24 +359,15 @@ router.get("/outstanding", requireAuth(), async (req, res, next) => {
 });
 
 // ── GET /api/reports/outstanding-bills ───────────────────────────────────────
-/**
- * Returns bill-wise outstanding (each invoice's amount_due) for ALL parties
- * (for the expanded Outstanding report) or for a specific party_id.
- *
- * Query params:
- *   party_id    (optional) — filter to a single party
- *   as_of_date  (optional) — defaults to today
- *   type        (optional) — 'debtor' | 'creditor' | 'all'
- */
 router.get("/outstanding-bills", requireAuth(), async (req, res, next) => {
   try {
     const { party_id, as_of_date, type = "all", include_settled } = req.query;
+    const companyId = req.companyId;
     const asOf = as_of_date || new Date().toISOString().slice(0, 10);
 
-    const params   = [asOf];
-    const clauses  = ["je.entry_date <= $1"];
+    const params   = [asOf, companyId];
+    const clauses  = ["je.entry_date <= $1", "je.company_id = $2"];
 
-    // Filter by voucher type (debtor = Sale, creditor = Purchase, all = both)
     if (type === "debtor") {
       clauses.push("je.voucher_type = 'Sale'");
     } else if (type === "creditor") {
@@ -408,7 +392,6 @@ router.get("/outstanding-bills", requireAuth(), async (req, res, next) => {
                 ELSE 0 END
          )) - COALESCE(SUM(pa.allocated_amount), 0) > 0.001`;
 
-    // This query joins invoices with their payment allocations to get amount_due per bill
     const { rows } = await pool.query(
       `SELECT
          je.id                          AS invoice_entry_id,
@@ -426,7 +409,6 @@ router.get("/outstanding-bills", requireAuth(), async (req, res, next) => {
          COALESCE(SUM(pa.allocated_amount)::float, 0)
                                         AS paid_amount
        FROM journal_entries  je
-       -- self-join to find the party line(s) in each invoice
        JOIN journal_lines    party_lines ON party_lines.journal_entry_id = je.id
        JOIN accounts         a           ON a.id = party_lines.account_id
        JOIN account_groups   ag          ON ag.id = a.group_id
@@ -434,7 +416,6 @@ router.get("/outstanding-bills", requireAuth(), async (req, res, next) => {
                                         AND pa.party_id = a.id
        WHERE ${clauses.join(" AND ")}
          AND (a.is_party = TRUE OR ag.name IN ('Sundry Debtors', 'Sundry Creditors'))
-         -- Only pick lines that represent the party's side of the posting
          AND (
            (je.voucher_type = 'Sale'     AND party_lines.debit_amount  > 0) OR
            (je.voucher_type = 'Purchase' AND party_lines.credit_amount > 0)
@@ -453,7 +434,7 @@ router.get("/outstanding-bills", requireAuth(), async (req, res, next) => {
 
       if (isSettled) {
         dueAmt = 0;
-        paidAmt = invAmt; // Paid amount matching Bill Amount
+        paidAmt = invAmt;
       }
 
       return {
@@ -476,23 +457,13 @@ router.get("/outstanding-bills", requireAuth(), async (req, res, next) => {
 });
 
 // ── GET /api/reports/gstr1-summary ───────────────────────────────────────────
-/**
- * Internal GSTR-1 style summary — not government XML format.
- * Groups Sale invoices by month and sums:
- *   taxable_value = credits to "Sales Account"
- *   cgst          = credits to "Output CGST Payable"
- *   sgst          = credits to "Output SGST Payable"
- *   igst          = credits to "Output IGST Payable"
- *
- * Query params: from_date, to_date
- */
 router.get("/gstr1-summary", requireAuth(), async (req, res, next) => {
   try {
     const { from_date, to_date } = req.query;
+    const companyId = req.companyId;
     const toDate   = to_date   || new Date().toISOString().slice(0, 10);
-    const fromDate = from_date || new Date(new Date().getFullYear(), 3, 1).toISOString().slice(0, 10); // Apr 1 of current year
+    const fromDate = from_date || new Date(new Date().getFullYear(), 3, 1).toISOString().slice(0, 10);
 
-    // Pull all Sale journal lines with account name (to categorise)
     const { rows } = await pool.query(
       `SELECT
          TO_CHAR(je.entry_date, 'YYYY-MM')   AS month_key,
@@ -503,17 +474,17 @@ router.get("/gstr1-summary", requireAuth(), async (req, res, next) => {
        JOIN   journal_lines   jl ON jl.journal_entry_id = je.id
        JOIN   accounts        a  ON a.id = jl.account_id
        WHERE  je.voucher_type = 'Sale'
+         AND  je.company_id = $3
          AND  je.entry_date  >= $1
          AND  je.entry_date  <= $2
          AND  jl.credit_amount > 0
        GROUP  BY TO_CHAR(je.entry_date, 'YYYY-MM'),
-                 TO_CHAR(je.entry_date, 'Mon YYYY'),
-                 a.name
+                  TO_CHAR(je.entry_date, 'Mon YYYY'),
+                  a.name
        ORDER  BY month_key`,
-      [fromDate, toDate]
+      [fromDate, toDate, companyId]
     );
 
-    // Aggregate by month
     const monthMap = {};
     for (const r of rows) {
       if (!monthMap[r.month_key]) {
@@ -538,14 +509,12 @@ router.get("/gstr1-summary", requireAuth(), async (req, res, next) => {
       else if (nm.includes("sales"))       m.taxable_value = ROUND(m.taxable_value + amt);
     }
 
-    // Compute totals per month
     const months = Object.values(monthMap).map((m) => {
       m.total_gst     = ROUND(m.cgst + m.sgst + m.igst);
       m.invoice_total = ROUND(m.taxable_value + m.total_gst);
       return m;
     });
 
-    // Grand totals
     const totals = months.reduce(
       (acc, m) => ({
         taxable_value:  ROUND(acc.taxable_value  + m.taxable_value),
@@ -566,9 +535,10 @@ router.get("/gstr1-summary", requireAuth(), async (req, res, next) => {
 router.get("/bank-book", requireAuth(), async (req, res, next) => {
   try {
     const { bank_account_id, payment_mode, from_date, to_date, search } = req.query;
+    const companyId = req.companyId;
 
-    const params = [];
-    const conditions = ["ag.name = 'Bank Accounts'"];
+    const params = [companyId];
+    const conditions = ["ag.name = 'Bank Accounts'", "je.company_id = $1"];
 
     if (bank_account_id) {
       params.push(bank_account_id);
@@ -649,21 +619,21 @@ router.get("/bank-book", requireAuth(), async (req, res, next) => {
 router.get("/cash-book", requireAuth(), async (req, res, next) => {
   try {
     const { cash_account_id, from_date, to_date, search } = req.query;
+    const companyId = req.companyId;
 
     const fromDate = from_date || "2000-01-01";
     const toDate   = to_date   || new Date().toISOString().slice(0, 10);
 
-    // 1. Get target cash accounts
     let cashAccQuery = `
       SELECT a.id, a.name, a.opening_balance::float, a.opening_balance_type
       FROM accounts a
       JOIN account_groups ag ON ag.id = a.group_id
-      WHERE ag.name = 'Cash-in-Hand' AND a.is_active = TRUE
+      WHERE ag.name = 'Cash-in-Hand' AND a.is_active = TRUE AND a.company_id = $1
     `;
-    const cashAccParams = [];
+    const cashAccParams = [companyId];
     if (cash_account_id) {
       cashAccParams.push(cash_account_id);
-      cashAccQuery += ` AND a.id = $1`;
+      cashAccQuery += ` AND a.id = $2`;
     }
 
     const { rows: cashAccounts } = await pool.query(cashAccQuery, cashAccParams);
@@ -680,7 +650,6 @@ router.get("/cash-book", requireAuth(), async (req, res, next) => {
 
     const cashAccountIds = cashAccounts.map((a) => a.id);
 
-    // 2. Compute opening balance prior to fromDate
     let initialOpeningDr = 0;
     for (const acc of cashAccounts) {
       const signedOpening = acc.opening_balance_type === 'Dr' ? acc.opening_balance : -acc.opening_balance;
@@ -692,21 +661,20 @@ router.get("/cash-book", requireAuth(), async (req, res, next) => {
               COALESCE(SUM(jl.credit_amount), 0)::float AS total_cr
        FROM journal_lines jl
        JOIN journal_entries je ON je.id = jl.journal_entry_id
-       WHERE jl.account_id = ANY($1::int[])
+       WHERE jl.account_id = ANY($1::int[]) AND jl.company_id = $3
          AND je.entry_date < $2`,
-      [cashAccountIds, fromDate]
+      [cashAccountIds, fromDate, companyId]
     );
 
     const priorDr = parseFloat(priorSumRes.rows[0].total_dr);
     const priorCr = parseFloat(priorSumRes.rows[0].total_cr);
     const periodOpeningBalance = ROUND(initialOpeningDr + priorDr - priorCr);
 
-    // 3. Fetch all cash transactions within [fromDate, toDate]
     let searchClause = "";
-    const txParams = [cashAccountIds, fromDate, toDate];
+    const txParams = [cashAccountIds, fromDate, toDate, companyId];
     if (search) {
       txParams.push(`%${search}%`);
-      searchClause = `AND (je.voucher_no ILIKE $4 OR party_acc.name ILIKE $4 OR je.narration ILIKE $4)`;
+      searchClause = `AND (je.voucher_no ILIKE $5 OR party_acc.name ILIKE $5 OR je.narration ILIKE $5)`;
     }
 
     const { rows: transactions } = await pool.query(
@@ -729,6 +697,7 @@ router.get("/cash-book", requireAuth(), async (req, res, next) => {
        LEFT JOIN journal_lines party_line ON party_line.journal_entry_id = je.id AND party_line.id != cash_line.id
        LEFT JOIN accounts party_acc ON party_acc.id = party_line.account_id
        WHERE cash_line.account_id = ANY($1::int[])
+         AND je.company_id = $4
          AND je.entry_date >= $2
          AND je.entry_date <= $3
          ${searchClause}
@@ -736,7 +705,6 @@ router.get("/cash-book", requireAuth(), async (req, res, next) => {
       txParams
     );
 
-    // 4. Group transactions day-wise and compute day opening & closing balances
     const datesMap = {};
     for (const tx of transactions) {
       const dStr = new Date(tx.entry_date).toISOString().slice(0, 10);

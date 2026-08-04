@@ -32,8 +32,10 @@ const router = express.Router();
 // ── Departments ───────────────────────────────────────────────────────────────
 router.get("/departments", requireAuth(), async (req, res, next) => {
   try {
+    const companyId = req.companyId;
     const { rows } = await pool.query(
-      "SELECT id, name, created_at FROM departments ORDER BY name"
+      "SELECT id, name, created_at FROM departments WHERE company_id = $1 ORDER BY name",
+      [companyId]
     );
     res.json(rows);
   } catch (err) { next(err); }
@@ -42,11 +44,12 @@ router.get("/departments", requireAuth(), async (req, res, next) => {
 router.post("/departments", requireAuth("admin", "office"), async (req, res, next) => {
   try {
     const { name } = req.body;
+    const companyId = req.companyId;
     if (!name || !name.trim()) return res.status(400).json({ error: "Department name is required." });
 
     const { rows } = await pool.query(
-      "INSERT INTO departments (name) VALUES ($1) RETURNING *",
-      [name.trim()]
+      "INSERT INTO departments (name, company_id) VALUES ($1, $2) RETURNING *",
+      [name.trim(), companyId]
     );
     res.status(201).json(rows[0]);
   } catch (err) {
@@ -61,8 +64,9 @@ router.post("/departments", requireAuth("admin", "office"), async (req, res, nex
 router.get("/consumption-ratios", requireAuth(), async (req, res, next) => {
   try {
     const { finished_item_id } = req.query;
-    const conditions = ["1=1"];
-    const params     = [];
+    const companyId  = req.companyId;
+    const conditions = ["icr.company_id = $1"];
+    const params     = [companyId];
 
     if (finished_item_id) {
       params.push(Number(finished_item_id));
@@ -87,6 +91,7 @@ router.get("/consumption-ratios", requireAuth(), async (req, res, next) => {
 router.post("/consumption-ratios", requireAuth("admin", "office"), async (req, res, next) => {
   try {
     const { finished_item_id, raw_item_id, qty_per_unit } = req.body;
+    const companyId = req.companyId;
 
     if (!finished_item_id || !raw_item_id || !qty_per_unit || parseFloat(qty_per_unit) <= 0) {
       return res.status(400).json({ error: "finished_item_id, raw_item_id, and positive qty_per_unit are required." });
@@ -97,12 +102,12 @@ router.post("/consumption-ratios", requireAuth("admin", "office"), async (req, r
     }
 
     const { rows } = await pool.query(
-      `INSERT INTO item_consumption_ratios (finished_item_id, raw_item_id, qty_per_unit)
-       VALUES ($1, $2, $3)
+      `INSERT INTO item_consumption_ratios (finished_item_id, raw_item_id, qty_per_unit, company_id)
+       VALUES ($1, $2, $3, $4)
        ON CONFLICT (finished_item_id, raw_item_id)
        DO UPDATE SET qty_per_unit = EXCLUDED.qty_per_unit
        RETURNING *, qty_per_unit::float AS qty_per_unit`,
-      [finished_item_id, raw_item_id, parseFloat(qty_per_unit)]
+      [finished_item_id, raw_item_id, parseFloat(qty_per_unit), companyId]
     );
 
     res.status(201).json(rows[0]);
@@ -111,9 +116,10 @@ router.post("/consumption-ratios", requireAuth("admin", "office"), async (req, r
 
 router.delete("/consumption-ratios/:id", requireAuth("admin", "office"), async (req, res, next) => {
   try {
+    const companyId = req.companyId;
     const { rowCount } = await pool.query(
-      "DELETE FROM item_consumption_ratios WHERE id = $1",
-      [req.params.id]
+      "DELETE FROM item_consumption_ratios WHERE id = $1 AND company_id = $2",
+      [req.params.id, companyId]
     );
     if (!rowCount) return res.status(404).json({ error: "Consumption ratio not found." });
     res.json({ message: "Consumption ratio deleted." });
@@ -124,18 +130,20 @@ router.delete("/consumption-ratios/:id", requireAuth("admin", "office"), async (
 router.get("/stock", requireAuth(), async (req, res, next) => {
   try {
     const { department_id, as_of_date } = req.query;
+    const companyId = req.companyId;
 
     const { rows: items } = await pool.query(
       `SELECT i.id, i.name, i.group_id, ig.name AS group_name, i.unit, i.opening_stock::float AS opening_stock
        FROM   items i
        JOIN   item_groups ig ON ig.id = i.group_id
-       WHERE  i.is_active = TRUE
-       ORDER  BY ig.name, i.name`
+       WHERE  i.is_active = TRUE AND i.company_id = $1
+       ORDER  BY ig.name, i.name`,
+      [companyId]
     );
 
     const stockList = await Promise.all(
       items.map(async (item) => {
-        return await getItemStock(pool, item.id, department_id ? Number(department_id) : null, as_of_date);
+        return await getItemStock(pool, item.id, department_id ? Number(department_id) : null, as_of_date, companyId);
       })
     );
 
@@ -147,8 +155,10 @@ router.get("/stock", requireAuth(), async (req, res, next) => {
 router.get("/production/next-voucher-no", requireAuth(), async (req, res, next) => {
   try {
     const prefix = "PROD-";
+    const companyId = req.companyId;
     const { rows } = await pool.query(
-      `SELECT DISTINCT narration FROM stock_movements WHERE movement_type = 'production_in'`
+      `SELECT DISTINCT narration FROM stock_movements WHERE movement_type = 'production_in' AND company_id = $1`,
+      [companyId]
     );
 
     let maxNum = 0;
@@ -173,6 +183,7 @@ router.post("/production", requireAuth("admin", "office"), async (req, res, next
   const client = await pool.connect();
   try {
     const { entry_date, voucher_no, finished_item_id, produced_qty, department_id, narration } = req.body;
+    const companyId = req.companyId;
 
     if (!entry_date || !finished_item_id || !produced_qty || parseFloat(produced_qty) <= 0) {
       return res.status(400).json({ error: "entry_date, finished_item_id, and positive produced_qty are required." });
@@ -180,14 +191,13 @@ router.post("/production", requireAuth("admin", "office"), async (req, res, next
 
     const prodQty = parseFloat(produced_qty);
 
-    // 1. Fetch consumption ratio (BOM) for finished item
     const { rows: ratioRows } = await client.query(
       `SELECT icr.raw_item_id, ri.name AS raw_item_name, ri.unit AS raw_unit,
               icr.qty_per_unit::float AS qty_per_unit
        FROM   item_consumption_ratios icr
        JOIN   items ri ON ri.id = icr.raw_item_id
-       WHERE  icr.finished_item_id = $1`,
-      [finished_item_id]
+       WHERE  icr.finished_item_id = $1 AND icr.company_id = $2`,
+      [finished_item_id, companyId]
     );
 
     if (ratioRows.length === 0) {
@@ -196,7 +206,6 @@ router.post("/production", requireAuth("admin", "office"), async (req, res, next
       });
     }
 
-    // 2. Compute raw consumption required for each raw item
     const rawConsumptions = ratioRows.map((r) => ({
       raw_item_id:   r.raw_item_id,
       raw_item_name: r.raw_item_name,
@@ -205,17 +214,15 @@ router.post("/production", requireAuth("admin", "office"), async (req, res, next
       required_qty:  Math.round(r.qty_per_unit * prodQty * 10000) / 10000,
     }));
 
-    // 3. Post stock_movements inside DB transaction
     await client.query("BEGIN");
 
     const vNo = voucher_no || `PROD-${Date.now().toString().slice(-4)}`;
     const narr = narration || `Production Entry ${vNo}`;
 
-    // A. Add finished goods to stock (production_in)
     const finishedStockRes = await client.query(
       `INSERT INTO stock_movements
-         (item_id, movement_type, qty, department_id, entry_date, narration, created_by)
-       VALUES ($1, 'production_in', $2, $3, $4, $5, $6)
+         (item_id, movement_type, qty, department_id, entry_date, narration, created_by, company_id)
+       VALUES ($1, 'production_in', $2, $3, $4, $5, $6, $7)
        RETURNING id`,
       [
         finished_item_id,
@@ -224,16 +231,16 @@ router.post("/production", requireAuth("admin", "office"), async (req, res, next
         entry_date,
         narr,
         req.user?.name || "system",
+        companyId,
       ]
     );
 
-    // B. Deduct raw materials from stock (production_out)
     const rawMovementIds = [];
     for (const raw of rawConsumptions) {
       const rawRes = await client.query(
         `INSERT INTO stock_movements
-           (item_id, movement_type, qty, department_id, entry_date, narration, created_by)
-         VALUES ($1, 'production_out', $2, $3, $4, $5, $6)
+           (item_id, movement_type, qty, department_id, entry_date, narration, created_by, company_id)
+         VALUES ($1, 'production_out', $2, $3, $4, $5, $6, $7)
          RETURNING id`,
         [
           raw.raw_item_id,
@@ -242,6 +249,7 @@ router.post("/production", requireAuth("admin", "office"), async (req, res, next
           entry_date,
           narr,
           req.user?.name || "system",
+          companyId,
         ]
       );
       rawMovementIds.push(rawRes.rows[0].id);

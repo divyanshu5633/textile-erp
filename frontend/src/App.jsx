@@ -1,6 +1,7 @@
 import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
+import { CompanyProvider } from './context/CompanyContext';
 import { PrivateRoute } from './components/PrivateRoute';
 import { Layout } from './components/Layout';
 
@@ -39,11 +40,13 @@ import { AdvanceEntryPage } from './pages/AdvanceEntryPage';
 import { AgentListPage } from './pages/AgentListPage';
 import { PartyRatePage } from './pages/PartyRatePage';
 import { TransporterListPage } from './pages/TransporterListPage';
+import { CompanyListPage } from './pages/CompanyListPage';
 
 export function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
+        <CompanyProvider>
         <Routes>
           {/* Public routes */}
           <Route path="/login" element={<LoginPage />} />
@@ -106,6 +109,9 @@ export function App() {
             {/* Masters — Transporters */}
             <Route path="masters/transporters" element={<TransporterListPage />} />
 
+            {/* Company Master */}
+            <Route path="companies" element={<CompanyListPage />} />
+
             {/* Reports */}
             <Route path="reports/trial-balance" element={<TrialBalancePage />} />
             <Route path="reports/profit-loss" element={<ProfitLossPage />} />
@@ -120,6 +126,7 @@ export function App() {
           {/* Fallback */}
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>
+        </CompanyProvider>
       </AuthProvider>
     </BrowserRouter>
   );

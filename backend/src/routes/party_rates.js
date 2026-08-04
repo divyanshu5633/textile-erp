@@ -18,10 +18,10 @@ const { requireAuth } = require("../auth");
 const router = express.Router();
 
 // ── GET /api/party-rates/lookup?account_id=&item_id= ─────────────────────────
-// Used by Sale/Purchase entry to auto-fill rate when party + item are selected.
 router.get("/lookup", requireAuth(), async (req, res, next) => {
   try {
     const { account_id, item_id } = req.query;
+    const companyId = req.companyId;
     if (!account_id || !item_id) {
       return res.status(400).json({ error: "account_id and item_id are required." });
     }
@@ -32,8 +32,8 @@ router.get("/lookup", requireAuth(), async (req, res, next) => {
        FROM   party_item_rates pir
        JOIN   accounts a ON a.id = pir.account_id
        JOIN   items    i ON i.id = pir.item_id
-       WHERE  pir.account_id = $1 AND pir.item_id = $2`,
-      [account_id, item_id]
+       WHERE  pir.account_id = $1 AND pir.item_id = $2 AND pir.company_id = $3`,
+      [account_id, item_id, companyId]
     );
 
     if (!rows.length) {
@@ -44,12 +44,12 @@ router.get("/lookup", requireAuth(), async (req, res, next) => {
 });
 
 // ── GET /api/party-rates?account_id= ─────────────────────────────────────────
-// List all rate overrides, optionally filtered by party.
 router.get("/", requireAuth(), async (req, res, next) => {
   try {
     const { account_id, item_id } = req.query;
-    const conditions = ["1=1"];
-    const params     = [];
+    const companyId  = req.companyId;
+    const conditions = ["pir.company_id = $1"];
+    const params     = [companyId];
 
     if (account_id) {
       params.push(account_id);
@@ -79,11 +79,10 @@ router.get("/", requireAuth(), async (req, res, next) => {
 });
 
 // ── POST /api/party-rates ─────────────────────────────────────────────────────
-// Create or update (upsert) a party-item rate.
-// Body: { account_id, item_id, rate }
 router.post("/", requireAuth("admin", "office", "billing"), async (req, res, next) => {
   try {
     const { account_id, item_id, rate } = req.body;
+    const companyId = req.companyId;
     if (!account_id || !item_id || rate === undefined || rate === null) {
       return res.status(400).json({ error: "account_id, item_id, and rate are required." });
     }
@@ -93,21 +92,20 @@ router.post("/", requireAuth("admin", "office", "billing"), async (req, res, nex
       return res.status(400).json({ error: "rate must be a non-negative number." });
     }
 
-    // Verify account and item exist
     const [acctCheck, itemCheck] = await Promise.all([
-      pool.query("SELECT id, name FROM accounts WHERE id = $1", [account_id]),
-      pool.query("SELECT id, name, unit FROM items WHERE id = $1", [item_id]),
+      pool.query("SELECT id, name FROM accounts WHERE id = $1 AND company_id = $2", [account_id, companyId]),
+      pool.query("SELECT id, name, unit FROM items WHERE id = $1 AND company_id = $2", [item_id, companyId]),
     ]);
     if (!acctCheck.rows.length) return res.status(404).json({ error: "Party (account) not found." });
     if (!itemCheck.rows.length) return res.status(404).json({ error: "Item not found." });
 
     const { rows } = await pool.query(
-      `INSERT INTO party_item_rates (account_id, item_id, rate, updated_at)
-       VALUES ($1, $2, $3, NOW())
+      `INSERT INTO party_item_rates (account_id, item_id, rate, updated_at, company_id)
+       VALUES ($1, $2, $3, NOW(), $4)
        ON CONFLICT (account_id, item_id)
        DO UPDATE SET rate = EXCLUDED.rate, updated_at = NOW()
        RETURNING id, account_id, item_id, rate::float, created_at, updated_at`,
-      [account_id, item_id, rateVal]
+      [account_id, item_id, rateVal, companyId]
     );
 
     res.status(201).json({
@@ -122,9 +120,10 @@ router.post("/", requireAuth("admin", "office", "billing"), async (req, res, nex
 // ── DELETE /api/party-rates/:id ───────────────────────────────────────────────
 router.delete("/:id", requireAuth("admin", "office"), async (req, res, next) => {
   try {
+    const companyId = req.companyId;
     const { rows } = await pool.query(
-      "DELETE FROM party_item_rates WHERE id = $1 RETURNING id",
-      [req.params.id]
+      "DELETE FROM party_item_rates WHERE id = $1 AND company_id = $2 RETURNING id",
+      [req.params.id, companyId]
     );
     if (!rows.length) return res.status(404).json({ error: "Rate override not found." });
     res.json({ success: true, deleted_id: rows[0].id });

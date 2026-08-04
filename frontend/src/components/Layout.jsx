@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useCompany } from '../context/CompanyContext';
+import { CompanySwitchModal } from './CompanySwitchModal';
 import { 
   LayoutDashboard, 
   BookOpen, 
@@ -32,6 +34,7 @@ import {
 
 export const Layout = () => {
   const { user, logout } = useAuth();
+  const { currentCompany, openSwitcher } = useCompany();
   const navigate = useNavigate();
   const location = useLocation();
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -98,6 +101,10 @@ export const Layout = () => {
         <NavLink to="/masters/transporters" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
           <Truck size={18} />
           <span>Transporter Master</span>
+        </NavLink>
+        <NavLink to="/companies" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+          <Building2 size={18} />
+          <span>Company Master</span>
         </NavLink>
 
         <div className="nav-section-title">Inventory &amp; Production</div>
@@ -230,6 +237,41 @@ export const Layout = () => {
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+            {/* Company Selector Pill */}
+            <button
+              id="company-selector-btn"
+              onClick={openSwitcher}
+              title="Switch Company (F12)"
+              style={{
+                display: 'flex', alignItems: 'center', gap: '6px',
+                background: 'var(--bg-input)',
+                border: '1px solid var(--border-color)',
+                borderRadius: '20px',
+                padding: '5px 12px 5px 8px',
+                cursor: 'pointer',
+                color: 'var(--text-primary)',
+                fontSize: '0.8rem',
+                fontWeight: 600,
+                maxWidth: '220px',
+                transition: 'border-color 0.15s, background 0.15s',
+              }}
+              onMouseEnter={e => e.currentTarget.style.borderColor = 'var(--accent-primary)'}
+              onMouseLeave={e => e.currentTarget.style.borderColor = 'var(--border-color)'}
+            >
+              <div style={{
+                width: 22, height: 22, flexShrink: 0,
+                borderRadius: '50%',
+                background: 'linear-gradient(135deg, var(--accent-primary), var(--accent-secondary))',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                fontSize: '0.65rem', fontWeight: 800, color: '#fff',
+              }}>
+                {(currentCompany?.name || 'T').charAt(0).toUpperCase()}
+              </div>
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {currentCompany?.name || 'Select Company'}
+              </span>
+              <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)', flexShrink: 0 }}>F12</span>
+            </button>
             <span className="badge badge-success">Postgres Connected</span>
           </div>
         </header>
@@ -238,6 +280,9 @@ export const Layout = () => {
           <Outlet />
         </div>
       </main>
+
+      {/* F12 Company Switcher Modal — rendered at root level */}
+      <CompanySwitchModal />
     </div>
   );
 };

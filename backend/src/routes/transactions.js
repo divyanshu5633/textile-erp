@@ -45,8 +45,8 @@ router.get("/next-voucher-no", requireAuth(), async (req, res, next) => {
     const prefix = prefixMap[type] || `${type.slice(0, 3).toUpperCase()}-`;
 
     const { rows } = await pool.query(
-      `SELECT voucher_no FROM journal_entries WHERE voucher_type = $1`,
-      [type]
+      `SELECT voucher_no FROM journal_entries WHERE voucher_type = $1 AND company_id = $2`,
+      [type, req.companyId]
     );
 
     let maxNum = 0;
@@ -105,11 +105,13 @@ router.get("/open-bills", requireAuth(), async (req, res, next) => {
          COALESCE((SELECT SUM(pa.allocated_amount)
                    FROM   payment_allocations pa
                    WHERE  pa.invoice_entry_id = je.id
-                     AND  pa.party_id = $1)::float, 0) AS paid_amount
+                     AND  pa.party_id = $1
+                     AND  pa.company_id = $4)::float, 0) AS paid_amount
        FROM journal_entries je
        JOIN journal_lines   jl ON jl.journal_entry_id = je.id
        WHERE je.voucher_type = $2
          AND je.entry_date  <= $3
+         AND je.company_id  = $4
          AND jl.account_id  = $1
        GROUP BY je.id
        HAVING ABS(SUM(
@@ -118,7 +120,7 @@ router.get("/open-bills", requireAuth(), async (req, res, next) => {
                      ELSE 0 END
               )) > 0
        ORDER BY je.entry_date ASC, je.id ASC`,
-      [party_id, voucherType, asOf]
+      [party_id, voucherType, asOf, req.companyId]
     );
 
     const ROUND4 = (n) => Math.round(n * 10000) / 10000;
@@ -141,24 +143,24 @@ router.get("/open-bills", requireAuth(), async (req, res, next) => {
 // ── Helper: resolve a "well-known" account by group name ─────────────────────
 // For purchase/sale ledgers we look up accounts by their group name
 // rather than hard-coding IDs, so the system works regardless of insert order.
-async function findOrCreateSystemAccount(client, name, groupName) {
+async function findOrCreateSystemAccount(client, name, groupName, companyId) {
   const existing = await client.query(
-    "SELECT id FROM accounts WHERE LOWER(TRIM(name)) = LOWER($1)",
-    [name]
+    "SELECT id FROM accounts WHERE LOWER(TRIM(name)) = LOWER($1) AND company_id = $2",
+    [name, companyId]
   );
   if (existing.rows.length) return existing.rows[0].id;
 
   // Auto-create the system ledger account (Admin can rename/reassign later)
   const grpRes = await client.query(
-    "SELECT id FROM account_groups WHERE name = $1",
-    [groupName]
+    "SELECT id FROM account_groups WHERE name = $1 AND company_id = $2",
+    [groupName, companyId]
   );
-  if (!grpRes.rows.length) throw new Error(`Account group '${groupName}' not found.`);
+  if (!grpRes.rows.length) throw new Error(`Account group '${groupName}' not found for company ${companyId}.`);
 
   const accRes = await client.query(
-    `INSERT INTO accounts (name, group_id, opening_balance_type)
-     VALUES ($1, $2, 'Dr') RETURNING id`,
-    [name, grpRes.rows[0].id]
+    `INSERT INTO accounts (name, group_id, opening_balance_type, company_id)
+     VALUES ($1, $2, 'Dr', $3) RETURNING id`,
+    [name, grpRes.rows[0].id, companyId]
   );
   return accRes.rows[0].id;
 }
@@ -327,8 +329,9 @@ router.post("/purchase", requireAuth("admin", "office", "billing"), async (req, 
     // ── Resolve ledger accounts ─────────────────────────────────────────────
     await client.query("BEGIN");
 
+    const cid = req.companyId;
     const purchaseAccId = await findOrCreateSystemAccount(
-      client, "Purchase Account", "Purchase Accounts"
+      client, "Purchase Account", "Purchase Accounts", cid
     );
 
     // Build journal lines
@@ -338,21 +341,21 @@ router.post("/purchase", requireAuth("admin", "office", "billing"), async (req, 
 
     // GST input tax lines
     if (totalSGST > 0) {
-      const sgstAccId = await findOrCreateSystemAccount(client, "Input SGST", "Current Assets");
+      const sgstAccId = await findOrCreateSystemAccount(client, "Input SGST", "Current Assets", cid);
       journalLines.push({ account_id: sgstAccId, debit_amount: totalSGST, credit_amount: 0 });
     }
     if (totalCGST > 0) {
-      const cgstAccId = await findOrCreateSystemAccount(client, "Input CGST", "Current Assets");
+      const cgstAccId = await findOrCreateSystemAccount(client, "Input CGST", "Current Assets", cid);
       journalLines.push({ account_id: cgstAccId, debit_amount: totalCGST, credit_amount: 0 });
     }
     if (totalIGST > 0) {
-      const igstAccId = await findOrCreateSystemAccount(client, "Input IGST", "Current Assets");
+      const igstAccId = await findOrCreateSystemAccount(client, "Input IGST", "Current Assets", cid);
       journalLines.push({ account_id: igstAccId, debit_amount: totalIGST, credit_amount: 0 });
     }
     // TCS: Dr. TCS Receivable (we collected it from supplier? — actually on Purchase
     // the supplier collects TCS from us; Dr. TCS Receivable, Cr. Party is handled via grandTotal)
     if (totalTCS > 0) {
-      const tcsAccId = await findOrCreateSystemAccount(client, "TCS Receivable", "Current Assets");
+      const tcsAccId = await findOrCreateSystemAccount(client, "TCS Receivable", "Current Assets", cid);
       journalLines.push({ account_id: tcsAccId, debit_amount: totalTCS, credit_amount: 0 });
     }
 
@@ -370,6 +373,7 @@ router.post("/purchase", requireAuth("admin", "office", "billing"), async (req, 
         created_by_user_id: req.user?.sub || null,
         purchase_order_id:  purchase_order_id || null,
         bill_type:          bill_type || "Input Goods",
+        company_id:         cid,
       },
       journalLines
     );
@@ -381,8 +385,8 @@ router.post("/purchase", requireAuth("admin", "office", "billing"), async (req, 
            (journal_entry_id, item_id, qty, rate,
             discount_pct, discount_amt, freight, tcs_rate,
             sgst_rate, cgst_rate, igst_rate,
-            taxable_amt, sgst_amt, cgst_amt, igst_amt, tcs_amt, line_total)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+            taxable_amt, sgst_amt, cgst_amt, igst_amt, tcs_amt, line_total, company_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
         [
           result.journalEntryId,
           line.item_id,
@@ -390,6 +394,7 @@ router.post("/purchase", requireAuth("admin", "office", "billing"), async (req, 
           line.disc_pct, line.disc_amt, line.freight, line.tcs_rate,
           line.sgst_rate, line.cgst_rate, line.igst_rate,
           line.taxable, line.sgst_amt, line.cgst_amt, line.igst_amt, line.tcs_amt, line.line_total,
+          cid,
         ]
       );
     }
@@ -399,8 +404,8 @@ router.post("/purchase", requireAuth("admin", "office", "billing"), async (req, 
       if (line.item_id && line.qty > 0) {
         await client.query(
           `INSERT INTO stock_movements
-             (item_id, movement_type, qty, reference_voucher_id, department_id, entry_date, narration, created_by)
-           VALUES ($1, 'purchase', $2, $3, $4, $5, $6, $7)`,
+             (item_id, movement_type, qty, reference_voucher_id, department_id, entry_date, narration, created_by, company_id)
+           VALUES ($1, 'purchase', $2, $3, $4, $5, $6, $7, $8)`,
           [
             line.item_id,
             line.qty,
@@ -409,6 +414,7 @@ router.post("/purchase", requireAuth("admin", "office", "billing"), async (req, 
             entry_date,
             narration || `Credit purchase — ${voucher_no}`,
             req.user?.name || "system",
+            cid,
           ]
         );
       }
@@ -508,8 +514,9 @@ router.post("/sale", requireAuth("admin", "office", "billing"), async (req, res,
     // ── Build journal lines ─────────────────────────────────────────────────
     await client.query("BEGIN");
 
+    const cid = req.companyId;
     const salesAccId = await findOrCreateSystemAccount(
-      client, "Sales Account", "Sales Accounts"
+      client, "Sales Account", "Sales Accounts", cid
     );
 
     // Dr. Party (full amount incl. GST + TCS)
@@ -521,20 +528,20 @@ router.post("/sale", requireAuth("admin", "office", "billing"), async (req, res,
 
     // Cr. GST payable accounts
     if (totalSGST > 0) {
-      const sgstAccId = await findOrCreateSystemAccount(client, "Output SGST Payable", "Current Liabilities");
+      const sgstAccId = await findOrCreateSystemAccount(client, "Output SGST Payable", "Current Liabilities", cid);
       journalLines.push({ account_id: sgstAccId, debit_amount: 0, credit_amount: totalSGST });
     }
     if (totalCGST > 0) {
-      const cgstAccId = await findOrCreateSystemAccount(client, "Output CGST Payable", "Current Liabilities");
+      const cgstAccId = await findOrCreateSystemAccount(client, "Output CGST Payable", "Current Liabilities", cid);
       journalLines.push({ account_id: cgstAccId, debit_amount: 0, credit_amount: totalCGST });
     }
     if (totalIGST > 0) {
-      const igstAccId = await findOrCreateSystemAccount(client, "Output IGST Payable", "Current Liabilities");
+      const igstAccId = await findOrCreateSystemAccount(client, "Output IGST Payable", "Current Liabilities", cid);
       journalLines.push({ account_id: igstAccId, debit_amount: 0, credit_amount: totalIGST });
     }
     // Cr. TCS Payable (collected from buyer, to be remitted to govt)
     if (totalTCS > 0) {
-      const tcsAccId = await findOrCreateSystemAccount(client, "TCS Payable", "Current Liabilities");
+      const tcsAccId = await findOrCreateSystemAccount(client, "TCS Payable", "Current Liabilities", cid);
       journalLines.push({ account_id: tcsAccId, debit_amount: 0, credit_amount: totalTCS });
     }
 
@@ -552,6 +559,7 @@ router.post("/sale", requireAuth("admin", "office", "billing"), async (req, res,
         transporter_id:     transporter_id || null,
         vehicle_number:     vehicle_number || null,
         lr_number:          lr_number      || null,
+        company_id:         cid,
       },
       journalLines
     );
@@ -563,8 +571,8 @@ router.post("/sale", requireAuth("admin", "office", "billing"), async (req, res,
            (journal_entry_id, item_id, qty, rate,
             discount_pct, discount_amt, freight, tcs_rate,
             sgst_rate, cgst_rate, igst_rate,
-            taxable_amt, sgst_amt, cgst_amt, igst_amt, tcs_amt, line_total)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+            taxable_amt, sgst_amt, cgst_amt, igst_amt, tcs_amt, line_total, company_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
         [
           result.journalEntryId,
           line.item_id,
@@ -572,6 +580,7 @@ router.post("/sale", requireAuth("admin", "office", "billing"), async (req, res,
           line.disc_pct, line.disc_amt, line.freight, line.tcs_rate,
           line.sgst_rate, line.cgst_rate, line.igst_rate,
           line.taxable, line.sgst_amt, line.cgst_amt, line.igst_amt, line.tcs_amt, line.line_total,
+          cid,
         ]
       );
     }
@@ -581,8 +590,8 @@ router.post("/sale", requireAuth("admin", "office", "billing"), async (req, res,
       if (line.item_id && line.qty > 0) {
         await client.query(
           `INSERT INTO stock_movements
-             (item_id, movement_type, qty, reference_voucher_id, department_id, entry_date, narration, created_by)
-           VALUES ($1, 'sale', $2, $3, $4, $5, $6, $7)`,
+             (item_id, movement_type, qty, reference_voucher_id, department_id, entry_date, narration, created_by, company_id)
+           VALUES ($1, 'sale', $2, $3, $4, $5, $6, $7, $8)`,
           [
             line.item_id,
             line.qty,
@@ -591,6 +600,7 @@ router.post("/sale", requireAuth("admin", "office", "billing"), async (req, res,
             entry_date,
             narration || `Credit sale — ${voucher_no}`,
             req.user?.name || "system",
+            cid,
           ]
         );
       }
@@ -604,9 +614,10 @@ router.post("/sale", requireAuth("admin", "office", "billing"), async (req, res,
          FROM   advances
          WHERE  sale_order_id = $1
            AND  account_id   = $2
+           AND  company_id   = $3
            AND  adjusted_amount < amount
          ORDER  BY entry_date, id`,
-        [sale_order_id, party_id]
+        [sale_order_id, party_id, cid]
       );
 
       let remainingInvoice = grandTotal;
@@ -619,9 +630,9 @@ router.post("/sale", requireAuth("admin", "office", "billing"), async (req, res,
 
         await client.query(
           `INSERT INTO payment_allocations
-             (payment_entry_id, invoice_entry_id, party_id, allocated_amount)
-           VALUES ($1, $2, $3, $4)`,
-          [adv.journal_entry_id, result.journalEntryId, party_id, toApply]
+             (payment_entry_id, invoice_entry_id, party_id, allocated_amount, company_id)
+           VALUES ($1, $2, $3, $4, $5)`,
+          [adv.journal_entry_id, result.journalEntryId, party_id, toApply, cid]
         );
 
         await client.query(
@@ -665,8 +676,8 @@ router.post("/sale", requireAuth("admin", "office", "billing"), async (req, res,
 router.get("/", requireAuth(), async (req, res, next) => {
   try {
     const { voucher_type, from_date, to_date, limit = 50, offset = 0 } = req.query;
-    const conditions = ["1=1"];
-    const params     = [];
+    const params     = [req.companyId];
+    const conditions = ["je.company_id = $1"];
 
     if (voucher_type) {
       params.push(voucher_type);
@@ -707,8 +718,8 @@ router.get("/:id", requireAuth(), async (req, res, next) => {
       `SELECT je.*, t.name AS transporter_name, t.gstin AS transporter_gstin
        FROM   journal_entries je
        LEFT   JOIN transporters t ON t.id = je.transporter_id
-       WHERE  je.id = $1`,
-      [req.params.id]
+       WHERE  je.id = $1 AND je.company_id = $2`,
+      [req.params.id, req.companyId]
     );
     if (!entryRes.rows.length) return res.status(404).json({ error: "Transaction not found." });
 
@@ -718,9 +729,9 @@ router.get("/:id", requireAuth(), async (req, res, next) => {
       `SELECT jl.*, a.name AS account_name, a.is_party, a.gst_number, a.address, a.phone
        FROM   journal_lines jl
        JOIN   accounts a ON a.id = jl.account_id
-       WHERE  jl.journal_entry_id = $1
+       WHERE  jl.journal_entry_id = $1 AND jl.company_id = $2
        ORDER  BY jl.id`,
-      [req.params.id]
+      [req.params.id, req.companyId]
     );
 
     // Find party account line
@@ -732,9 +743,9 @@ router.get("/:id", requireAuth(), async (req, res, next) => {
         `SELECT sil.*, i.name AS item_name, i.unit, i.hsn_code
          FROM   sales_invoice_lines sil
          JOIN   items i ON i.id = sil.item_id
-         WHERE  sil.journal_entry_id = $1
+         WHERE  sil.journal_entry_id = $1 AND sil.company_id = $2
          ORDER  BY sil.id`,
-        [req.params.id]
+        [req.params.id, req.companyId]
       );
       invoiceLines = invLinesRes.rows;
     } else if (entry.voucher_type === "Purchase") {
@@ -742,9 +753,9 @@ router.get("/:id", requireAuth(), async (req, res, next) => {
         `SELECT pil.*, i.name AS item_name, i.unit, i.hsn_code
          FROM   purchase_invoice_lines pil
          JOIN   items i ON i.id = pil.item_id
-         WHERE  pil.journal_entry_id = $1
+         WHERE  pil.journal_entry_id = $1 AND pil.company_id = $2
          ORDER  BY pil.id`,
-        [req.params.id]
+        [req.params.id, req.companyId]
       );
       invoiceLines = invLinesRes.rows;
     }
@@ -1022,6 +1033,7 @@ router.post("/receipt", requireAuth("admin", "office", "billing"), async (req, r
         cheque_status:       cheque_status || null,
         card_last4:          card_last4 || null,
         card_approval_code:  card_approval_code || null,
+        company_id:          req.companyId,
       },
       [
         { account_id: cash_bank_account_id, debit_amount: totalAmount, credit_amount: 0 },
@@ -1038,9 +1050,9 @@ router.post("/receipt", requireAuth("admin", "office", "billing"), async (req, r
 
       await client.query(
         `INSERT INTO payment_allocations
-           (payment_entry_id, invoice_entry_id, party_id, allocated_amount)
-         VALUES ($1, $2, $3, $4)`,
-        [paymentEntryId, alloc.invoice_entry_id, party_id, allocAmt]
+           (payment_entry_id, invoice_entry_id, party_id, allocated_amount, company_id)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [paymentEntryId, alloc.invoice_entry_id, party_id, allocAmt, req.companyId]
       );
     }
 
@@ -1169,6 +1181,7 @@ router.post("/payment", requireAuth("admin", "office", "billing"), async (req, r
         cheque_status:       cheque_status || null,
         card_last4:          card_last4 || null,
         card_approval_code:  card_approval_code || null,
+        company_id:          req.companyId,
       },
       [
         { account_id: party_id,             debit_amount: totalAmount, credit_amount: 0 },
@@ -1185,9 +1198,9 @@ router.post("/payment", requireAuth("admin", "office", "billing"), async (req, r
 
       await client.query(
         `INSERT INTO payment_allocations
-           (payment_entry_id, invoice_entry_id, party_id, allocated_amount)
-         VALUES ($1, $2, $3, $4)`,
-        [paymentEntryId, alloc.invoice_entry_id, party_id, allocAmt]
+           (payment_entry_id, invoice_entry_id, party_id, allocated_amount, company_id)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [paymentEntryId, alloc.invoice_entry_id, party_id, allocAmt, req.companyId]
       );
     }
 
